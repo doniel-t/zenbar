@@ -43,6 +43,8 @@ pub struct Monitor {
     pub work: RECT,
     /// DPI scale (1.0 = 96 dpi).
     pub scale: f32,
+    /// The panel's physical pixel density (from its EDID); 0 if unknown.
+    pub raw_dpi: f32,
 }
 
 unsafe extern "system" fn monitor_proc(
@@ -65,7 +67,11 @@ fn monitor_info(hmon: windows::Win32::Graphics::Gdi::HMONITOR) -> Monitor {
         let (mut dx, mut dy) = (96u32, 96u32);
         let r = windows::Win32::UI::HiDpi::GetDpiForMonitor(hmon, windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let _ = r;
-        Monitor { handle: hmon.0 as isize, rect: info.rcMonitor, work: info.rcWork, scale: dx as f32 / 96.0 }
+        let (mut rx, mut ry) = (0u32, 0u32);
+        if windows::Win32::UI::HiDpi::GetDpiForMonitor(hmon, windows::Win32::UI::HiDpi::MDT_RAW_DPI, &mut rx, &mut ry).is_err() {
+            rx = 0;
+        }
+        Monitor { handle: hmon.0 as isize, rect: info.rcMonitor, work: info.rcWork, scale: dx as f32 / 96.0, raw_dpi: rx as f32 }
     }
 }
 
@@ -166,6 +172,22 @@ pub fn place_topmost(h: Hwnd, x: i32, y: i32, w: i32, height: i32, show: bool) {
     }
 }
 
+/// Resize or reposition the client area without changing activation or stacking.
+pub fn set_client_bounds(h: Hwnd, x: i32, y: i32, w: i32, height: i32) {
+    let (l, t, r, b) = client_insets(h);
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd(h),
+            None,
+            x - l,
+            y - t,
+            w + l + r,
+            height + t + b,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
+}
+
 pub fn show(h: Hwnd, activate: bool) {
     unsafe {
         let _ = ShowWindow(hwnd(h), if activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
@@ -222,7 +244,12 @@ pub fn force_foreground(h: Hwnd) {
 static APPBARS: Mutex<Vec<Hwnd>> = Mutex::new(Vec::new());
 
 /// Registers `h` as a bottom appbar of `height_px` physical pixels on `mon`.
+/// Physical pixels maximized windows may extend under the bar: their 1px
+/// bottom border then sits behind the bar instead of drawing a line on top of it.
+const APPBAR_OVERLAP_PX: i32 = 2;
+
 pub fn register_appbar(h: Hwnd, height_px: i32, mon: RECT) -> RECT {
+    let height_px = (height_px - APPBAR_OVERLAP_PX).max(1);
     unsafe {
         let mut abd = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,

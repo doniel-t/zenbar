@@ -60,7 +60,7 @@ pub fn index_apps(with_icons: bool) -> Vec<AppEntry> {
     out
 }
 
-fn item_icon(item: &IShellItem, size: i32) -> Option<Arc<RenderImage>> {
+pub(crate) fn item_icon(item: &IShellItem, size: i32) -> Option<Arc<RenderImage>> {
     unsafe {
         let factory: IShellItemImageFactory = item.cast().ok()?;
         let hbm = factory

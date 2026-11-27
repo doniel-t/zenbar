@@ -6,7 +6,6 @@
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone)]
@@ -155,26 +154,6 @@ unsafe extern "system" fn win_event(
     emit(if event == EVENT_SYSTEM_FOREGROUND { OsEvent::Foreground } else { OsEvent::WindowsChanged });
 }
 
-fn parse_hotkey(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
-    let mut mods = MOD_NOREPEAT;
-    let mut vk = None;
-    for part in spec.split('+').map(|p| p.trim().to_lowercase()) {
-        match part.as_str() {
-            "alt" => mods |= MOD_ALT,
-            "ctrl" | "control" => mods |= MOD_CONTROL,
-            "shift" => mods |= MOD_SHIFT,
-            "win" | "super" => mods |= MOD_WIN,
-            "space" => vk = Some(VK_SPACE.0 as u32),
-            "enter" => vk = Some(VK_RETURN.0 as u32),
-            "tab" => vk = Some(VK_TAB.0 as u32),
-            k if k.len() == 1 => vk = Some(k.to_ascii_uppercase().chars().next()? as u32),
-            k if k.starts_with('f') => vk = Some(VK_F1.0 as u32 + k[1..].parse::<u32>().ok()? - 1),
-            _ => return None,
-        }
-    }
-    Some((mods, vk?))
-}
-
 pub fn spawn(tx: flume::Sender<OsEvent>, hotkey: String) {
     let _ = SINK.set(tx);
     std::thread::Builder::new()
@@ -188,13 +167,7 @@ pub fn spawn(tx: flume::Sender<OsEvent>, hotkey: String) {
                     super::tray::create(tx.clone());
                 }
             }
-            if let Some((mods, vk)) = parse_hotkey(&hotkey) {
-                if RegisterHotKey(None, 1, mods, vk).is_err() {
-                    eprintln!("caelum: could not register hotkey '{hotkey}' (in use?)");
-                }
-            } else {
-                eprintln!("caelum: invalid hotkey '{hotkey}'");
-            }
+            super::hotkey::install(&hotkey, || emit(OsEvent::Hotkey));
             let ranges = [
                 (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
                 (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),

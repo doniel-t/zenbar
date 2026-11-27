@@ -1,6 +1,6 @@
-//! The dock part of the bar: a pill with the taskbar's pinned apps, followed by
-//! a pill with the other windows open on this monitor. Icons only, drag & drop
-//! to reorder (order is saved), and a subtle dock-style magnification on hover.
+//! The dock part of the bar: the taskbar's pinned apps | the other windows
+//! open on this monitor, in one row right on the bar. Icons only, drag & drop
+//! to reorder (order is saved), and a dock-style magnification on hover.
 
 use super::{Bar, CHIP_H, probe};
 use crate::anim::{Spring, SpringCfg};
@@ -15,17 +15,21 @@ use std::sync::Arc;
 
 const SLOT: f32 = 38.0;
 const ICON: f32 = 24.0;
-/// How far (px) the magnification reaches from the cursor.
-const MAG_REACH: f32 = 48.0;
+/// How far (px) the magnification reaches from the cursor: wide enough that
+/// the swell spreads over the neighbours as a wave instead of a single bump.
+const MAG_REACH: f32 = 58.0;
 /// Extra icon scale right under the cursor.
 const MAG_SCALE: f32 = 0.26;
 /// How much the hovered icon lifts (px).
 const MAG_LIFT: f32 = 3.5;
-/// Icon growth: soft with a touch of overshoot, so icons swell and settle.
-const MAG_CFG: SpringCfg = SpringCfg { stiffness: 300.0, damping: 26.0 };
+/// Icon growth: critically damped, so icons glide to size without wobbling.
+const MAG_CFG: SpringCfg = SpringCfg { stiffness: 260.0, damping: 32.0 };
 /// The cursor itself is smoothed (fast, critically damped) so jittery mouse
 /// events never make the icons twitch.
-pub(super) const CURSOR_CFG: SpringCfg = SpringCfg { stiffness: 900.0, damping: 60.0 };
+pub(super) const CURSOR_CFG: SpringCfg = SpringCfg { stiffness: 700.0, damping: 53.0 };
+/// The line between pinned apps and other open windows.
+const SEP_W: f32 = 1.0;
+const SEP_MARGIN: f32 = 5.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Group {
@@ -52,10 +56,19 @@ pub(super) struct DockItem {
     dying: bool,
     /// The app's own taskbar overlay badge image, if it set one.
     overlay: Option<Arc<RenderImage>>,
+    /// The unread count in the app's window title, if any.
+    badge: Option<u32>,
     /// 0..1 while the mouse button is held on the icon.
     press: Spring,
     /// Set when a pinned app is launched: it bounces until a window appears.
     launching: Option<std::time::Instant>,
+}
+
+/// An app's badge, gathered from its windows.
+#[derive(Default)]
+pub(super) struct Badges {
+    overlay: Option<Arc<RenderImage>>,
+    count: Option<u32>,
 }
 
 /// What travels with the cursor while dragging an icon.
@@ -71,7 +84,7 @@ impl Render for DragApp {
         div()
             .size(px(SLOT))
             .rounded(px(11.))
-            .bg(theme::ca(theme::CONTAINER_HIGHEST, 0.9))
+            .bg(theme::ca(theme::CONTAINER_HIGHEST(), 0.9))
             .flex()
             .items_center()
             .justify_center()
@@ -88,7 +101,18 @@ impl Bar {
         let rank = |k: &str| shell.order_rank(k);
         pinned.sort_by_key(|p| rank(&p.key()));
 
-        let mut desired: Vec<(String, String, Group, Vec<WinInfo>, (Option<Arc<RenderImage>>, Option<Arc<RenderImage>>), String, Option<String>)> = Vec::new();
+        // An app's badge (its overlay image, or the count in its title) from
+        // any of the given windows.
+        let badges = |wins: &mut dyn Iterator<Item = &WinInfo>| -> Badges {
+            let mut b = Badges::default();
+            for w in wins {
+                b.overlay = b.overlay.or_else(|| shell.overlays.get(&w.hwnd).and_then(|o| o.icon.clone()));
+                b.count = b.count.or(w.badge);
+            }
+            b
+        };
+        let mut desired: Vec<(String, String, Group, Vec<WinInfo>, (Option<Arc<RenderImage>>, Option<Arc<RenderImage>>), String, Option<String>, Badges)> =
+            Vec::new();
         let mut claimed: Vec<Hwnd> = Vec::new();
         for p in &pinned {
             let wins: Vec<WinInfo> = windows.iter().filter(|w| p.matches(&w.exe)).cloned().collect();
@@ -97,7 +121,9 @@ impl Bar {
                 p.icon.clone().or_else(|| wins.first().and_then(|w| w.icon.clone())),
                 p.icon_color.clone().or_else(|| wins.first().and_then(|w| w.icon_color.clone())),
             );
-            desired.push((p.key(), p.key(), Group::Pinned, wins, icon, p.name.clone(), Some(p.lnk.clone())));
+            // a pinned app shows its badge on every screen, also where it has no window
+            let badge = badges(&mut shell.windows.iter().filter(|w| p.matches(&w.exe)));
+            desired.push((p.key(), p.key(), Group::Pinned, wins, icon, p.name.clone(), Some(p.lnk.clone()), badge));
         }
         let mut open: Vec<&WinInfo> = windows.iter().filter(|w| !claimed.contains(&w.hwnd)).collect();
         open.sort_by(|a, b| {
@@ -105,6 +131,7 @@ impl Bar {
             rank(&ka).cmp(&rank(&kb)).then_with(|| ka.cmp(&kb)).then(a.hwnd.cmp(&b.hwnd))
         });
         for w in open {
+            let badge = badges(&mut std::iter::once(w));
             desired.push((
                 format!("w:{}", w.hwnd),
                 format!("o:{}", w.exe.to_lowercase()),
@@ -113,12 +140,13 @@ impl Bar {
                 (w.icon.clone(), w.icon_color.clone()),
                 w.app_name.clone(),
                 None,
+                badge,
             ));
         }
 
         let mut old = std::mem::take(&mut self.dock);
         let mut next: Vec<DockItem> = Vec::with_capacity(desired.len());
-        for (id, order_key, group, wins, icon, name, lnk) in desired {
+        for (id, order_key, group, wins, icon, name, lnk, badge) in desired {
             let mut item = match old.iter().position(|i| i.id == id) {
                 Some(p) => old.remove(p),
                 None => {
@@ -139,14 +167,16 @@ impl Bar {
                         mag: Spring::new(0.0, MAG_CFG),
                         dying: false,
                         overlay: None,
+                        badge: None,
                         press: Spring::new(0.0, SpringCfg::BOUNCY),
                         launching: None,
                     }
                 }
             };
             let is_active = wins.iter().any(|w| w.hwnd == active && !w.minimized);
-            item.overlay = wins.iter().find_map(|w| shell.overlays.get(&w.hwnd).and_then(|o| o.icon.clone()));
-            let wants = wins.iter().any(|w| flashing.contains(&w.hwnd) || w.badge.is_some());
+            item.overlay = badge.overlay;
+            item.badge = badge.count;
+            let wants = item.badge.is_some() || wins.iter().any(|w| flashing.contains(&w.hwnd));
             item.active.set(if is_active { 1.0 } else { 0.0 });
             // an app's own badge is shown steadily (also while focused, like
             // Windows); only badge-less apps asking for attention blink
@@ -173,17 +203,17 @@ impl Bar {
         }
         self.dock = next;
 
-        // magnification follows the smoothed cursor
+        // magnification follows the smoothed cursor, across the whole row
         match self.dock_mouse {
-            Some((g, mx)) => {
-                if self.dock_cursor_group != Some(g) {
-                    self.dock_cursor.snap(mx); // entering a pill: start right under the mouse
-                    self.dock_cursor_group = Some(g);
+            Some(mx) => {
+                if !self.dock_cursor_live {
+                    self.dock_cursor.snap(mx); // entering the dock: start right under the mouse
+                    self.dock_cursor_live = true;
                 } else {
                     self.dock_cursor.set(mx);
                 }
             }
-            None => self.dock_cursor_group = None,
+            None => self.dock_cursor_live = false,
         }
         let cursor = self.dock_cursor.value;
         let anchors = self.anchors.borrow();
@@ -192,7 +222,7 @@ impl Bar {
                 it.launching = None;
             }
             let target = match self.dock_mouse {
-                Some((g, _)) if g == it.group && !it.dying => anchors
+                Some(_) if !it.dying => anchors
                     .get(&SharedString::from(it.id.clone()))
                     .map(|b| {
                         let c = f32::from(b.origin.x) + f32::from(b.size.width) / 2.0;
@@ -238,68 +268,87 @@ impl Bar {
         self.dock.iter().any(|i| i.attention.target > 0.5 && i.overlay.is_none())
     }
 
-    /// Both dock pills (pinned, then open windows).
-    pub(super) fn dock_view(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .children(self.pill(Group::Pinned, cx))
-            .children(self.pill(Group::Open, cx))
-    }
-
-    fn pill(&self, group: Group, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let items: Vec<&DockItem> = self.dock.iter().filter(|i| i.group == group).collect();
-        if items.iter().all(|i| i.dying) {
-            return None;
-        }
-        // order keys shown in this pill (deduped), for drag & drop
-        let mut keys: Vec<String> = Vec::new();
-        for i in items.iter().filter(|i| !i.dying) {
-            if !keys.contains(&i.order_key) {
-                keys.push(i.order_key.clone());
-            }
-        }
+    /// The dock: pinned apps | other open windows, in one row on the bar
+    /// itself. One hover area for both, so the magnification glides across
+    /// the separator instead of restarting.
+    pub(super) fn dock_view(&self, scale: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let pulse = ((self.started.elapsed().as_secs_f32() * 3.2).sin() * 0.5 + 0.5).powf(1.5);
         let grayscale = self.shell.read(cx).cfg.icon_grayscale;
-        let id = if group == Group::Pinned { "dock-pinned" } else { "dock-open" };
-        let children: Vec<AnyElement> = items.iter().map(|it| self.dock_icon(it, &keys, pulse, grayscale, cx)).collect();
+        // order keys shown per group (deduped), for drag & drop
+        let keys_of = |group: Group| {
+            let mut keys: Vec<String> = Vec::new();
+            for i in self.dock.iter().filter(|i| i.group == group && !i.dying) {
+                if !keys.contains(&i.order_key) {
+                    keys.push(i.order_key.clone());
+                }
+            }
+            keys
+        };
+        let (pinned_keys, open_keys) = (keys_of(Group::Pinned), keys_of(Group::Open));
+        // the separator fades and narrows with the last icon on either side
+        let presence = |group: Group| self.dock.iter().filter(|i| i.group == group).map(|i| i.appear.value.clamp(0.0, 1.0)).fold(0.0, f32::max);
+        let sep = presence(Group::Pinned).min(presence(Group::Open));
 
-        Some(
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .h(px(CHIP_H))
-                .px(px(3.))
-                .rounded(px(11.))
-                .bg(theme::c(theme::CONTAINER))
-                .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _w, cx| {
-                    this.dock_mouse = Some((group, f32::from(ev.position.x)));
-                    cx.notify();
-                }))
-                .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
-                    if !*hovered && this.dock_mouse.is_some_and(|(g, _)| g == group) {
-                        this.dock_mouse = None;
-                        for it in &mut this.dock {
-                            it.press.set(0.0); // released outside the icon
-                        }
-                        cx.notify();
+        let mut children: Vec<AnyElement> = Vec::new();
+        for it in self.dock.iter().filter(|i| i.group == Group::Pinned) {
+            children.push(self.dock_icon(it, &pinned_keys, pulse, grayscale, scale, cx));
+        }
+        if sep > 0.01 {
+            children.push(
+                div()
+                    .flex_none()
+                    .w(px(SEP_W))
+                    .mx(px(SEP_MARGIN * sep))
+                    .h(px(18. * sep))
+                    .bg(theme::ca(theme::OUTLINE(), 0.8 * sep))
+                    .into_any_element(),
+            );
+        }
+        for it in self.dock.iter().filter(|i| i.group == Group::Open) {
+            children.push(self.dock_icon(it, &open_keys, pulse, grayscale, scale, cx));
+        }
+
+        div()
+            .id("dock")
+            .flex()
+            .items_center()
+            .h(px(CHIP_H))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
+                this.dock_mouse = Some(f32::from(ev.position.x));
+                cx.notify();
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
+                if !*hovered && this.dock_mouse.is_some() {
+                    this.dock_mouse = None;
+                    for it in &mut this.dock {
+                        it.press.set(0.0); // released outside the icon
                     }
-                }))
-                .children(children)
-                .into_any_element(),
-        )
+                    cx.notify();
+                }
+            }))
+            .children(children)
     }
 
-    fn dock_icon(&self, it: &DockItem, keys: &[String], pulse: f32, grayscale: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn dock_icon(&self, it: &DockItem, keys: &[String], pulse: f32, grayscale: bool, scale: f32, cx: &mut Context<Self>) -> AnyElement {
         let a = it.appear.value.max(0.0);
         let act = it.active.value.clamp(0.0, 1.0);
         let att = it.attention.value.clamp(0.0, 1.3);
         let mag = it.mag.value.max(0.0);
-        let hv = mag.min(1.0);
+        // the hover highlight belongs to the icon under the cursor only, not
+        // to the neighbours that swell along with it
+        let hv = {
+            let t = ((mag - 0.55) / 0.45).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
         let press = it.press.value;
-        let size = ICON * (0.6 + 0.4 * a.min(1.0)) * (1.0 + MAG_SCALE * mag) * (1.0 - 0.14 * press);
+        let raw = ICON * (0.6 + 0.4 * a.min(1.0)) * (1.0 + MAG_SCALE * mag) * (1.0 - 0.14 * press);
+        // GPUI floors an image's origin and ceils its size to device pixels
+        // independently, so a growing icon would wobble in 1px jumps. Grow it
+        // in whole pixel pairs around a fixed centre instead (the tiny
+        // epsilons keep the floor / ceil from tipping over).
+        let scale = scale.max(0.5);
+        let size = ((raw * scale / 2.0).round() * 2.0).max(2.0) / scale - 0.01 / scale;
+        let snap = |v: f32| (v * scale).round() / scale + 0.01 / scale;
         // launching: a few decaying hops until the app's window shows up
         let bounce = it
             .launching
@@ -318,7 +367,7 @@ impl Bar {
         let lnk = it.lnk.clone();
         let hwnds: Vec<Hwnd> = it.windows.iter().map(|w| w.hwnd).collect();
         let is_active = it.active.target > 0.5;
-        let badge = it.windows.iter().find_map(|w| w.badge);
+        let badge = it.badge;
         let overlay = it.overlay.clone();
         let keys_for_drag: Vec<String> = keys.to_vec();
         let drag = DragApp { order_key: order_key.clone(), group, icon: it.icon.clone() };
@@ -337,12 +386,12 @@ impl Bar {
             None => div()
                 .size(px(size))
                 .rounded(px(7.))
-                .bg(theme::c(theme::PRIMARY_CONT))
+                .bg(theme::c(theme::PRIMARY_CONT()))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px(12.))
-                .text_color(theme::c(theme::PRIMARY))
+                .text_color(theme::c(theme::PRIMARY()))
                 .child(it.name.chars().next().unwrap_or('?').to_string())
                 .into_any_element(),
         };
@@ -365,16 +414,16 @@ impl Bar {
                     .right(px(2.))
                     .rounded(px(9.))
                     .bg(if att > 0.01 && it.overlay.is_none() {
-                        theme::ca(theme::TERTIARY_CONT, att.min(1.0) * (0.45 + 0.55 * pulse))
+                        theme::ca(theme::TERTIARY_CONT(), att.min(1.0) * (0.45 + 0.55 * pulse))
                     } else {
-                        theme::ca(theme::CONTAINER_HIGHEST, (act * 0.95 + hv * 0.35).clamp(0.0, 1.0))
+                        theme::ca(theme::CONTAINER_HIGHEST(), (act * 0.95 + hv * 0.35).clamp(0.0, 1.0))
                     }),
             )
             .child({
                 let icon_box = div()
                     .absolute()
-                    .left(px((SLOT * a - size) / 2.0))
-                    .top(px((CHIP_H - size) / 2.0 - lift - 1.0))
+                    .left(px(snap((SLOT * a - size) / 2.0)))
+                    .top(px(snap((CHIP_H - size) / 2.0 - lift - 1.0)))
                     .child(glyph);
                 // A magnified icon is painted in a later layer so the neighbouring
                 // icons' bubbles never cut it off.
@@ -400,7 +449,7 @@ impl Bar {
                         .w(px(w))
                         .h(px(3.))
                         .rounded(px(2.))
-                        .bg(mix(theme::DIM, theme::PRIMARY, if i == 0 { act } else { 0.0 }))
+                        .bg(mix(theme::DIM(), theme::PRIMARY(), if i == 0 { act } else { 0.0 }))
                 }))
             })
             .when_some(overlay.filter(|_| att > 0.01), |d, ov| {
@@ -415,7 +464,7 @@ impl Bar {
                         .bottom(px(3.0 + (1.0 - s.min(1.0)) * 3.0))
                         .size(px(sz + 3.0))
                         .rounded_full()
-                        .bg(theme::c(theme::CONTAINER))
+                        .bg(theme::c(theme::BAR_SURFACE()))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -435,15 +484,15 @@ impl Bar {
                         .min_w(px(w * s))
                         .px(px(if label.is_some() { 3.0 } else { 0.0 }))
                         .rounded(px(7.))
-                        .bg(theme::c(theme::TERTIARY))
+                        .bg(theme::c(theme::TERTIARY()))
                         .border_2()
-                        .border_color(theme::c(theme::CONTAINER))
+                        .border_color(theme::c(theme::BAR_SURFACE()))
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_size(px(9.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme::c(theme::TERTIARY_CONT))
+                        .text_color(theme::c(theme::TERTIARY_CONT()))
                         .when_some(label.filter(|_| s > 0.6), |d, l| d.child(l)),
                 )
             })

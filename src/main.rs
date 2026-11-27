@@ -68,6 +68,11 @@ fn main() {
     }
 
     let cfg = config::Config::load();
+    // only release builds register themselves (a `cargo run` debug build
+    // shouldn't take over sign-in); Settings can switch it either way
+    if !cfg!(debug_assertions) {
+        sys::autostart::sync_on_launch();
+    }
     sys::iconpack::set_enabled(cfg.icon_theme);
     sys::iconpack::set_mono(cfg.icon_mono);
 
@@ -79,6 +84,9 @@ fn main() {
     }));
 
     Application::new().run(move |cx: &mut App| {
+        if let Err(e) = cx.text_system().add_fonts(ui::retro_fonts()) {
+            eprintln!("retro fonts: {e}");
+        }
         let (up_tx, up_rx) = flume::unbounded::<Update>();
         sys::spawn_weather(up_tx.clone(), cfg.weather_city.clone(), cfg.weather_lat, cfg.weather_lon);
         let worker = sys::spawn(up_tx, cfg.launcher_hotkey.clone(), cfg.hide_taskbar);
@@ -150,7 +158,7 @@ fn main() {
             let ov_shell = shell.clone();
             let overlay = cx
                 .open_window(opts(size(px(lw), px(overlay_lh)), false, true), move |window, cx| {
-                    cx.new(|cx| ui::overlay::Overlay::new(ov_shell, index, window, cx))
+                    cx.new(|cx| ui::overlay::Overlay::new(ov_shell, index, overlay_px, window, cx))
                 })
                 .expect("open overlay window");
             let overlay_hwnd = overlay.update(cx, |_, w, _| wm::gpui_hwnd(w)).ok().flatten().unwrap_or(0);
@@ -169,7 +177,7 @@ fn main() {
             let _ = cmds.send(Cmd::Place {
                 hwnd: overlay_hwnd,
                 x: r.left,
-                y: r.bottom - bar_px - overlay_px,
+                y: r.top,
                 w: phys_w,
                 h: overlay_px,
                 show: false,
@@ -221,12 +229,12 @@ fn main() {
                     "power" => state::Popout::Power,
                     "performance" => state::Popout::Performance,
                     "network" => state::Popout::Network,
-                    "tray" => state::Popout::Tray,
+                    "settings" | "tray" => state::Popout::Settings,
                     _ => state::Popout::Dashboard,
                 };
                 let mon: usize = mon.parse().unwrap_or(1);
                 if name == "menu" {
-                    let _ = shell.update(cx, |s, _| s.send(sys::Cmd::TaskbarMenu { monitor: 1, translucent: false }));
+                    let _ = shell.update(cx, |s, _| s.show_taskbar_menu(mon));
                     return;
                 }
                 let _ = shell.update(cx, |s, cx| {

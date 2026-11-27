@@ -4,6 +4,8 @@ use crate::config::Config;
 use crate::sys::shell::{Hwnd, Monitor};
 use crate::sys::{self, Cmd, Update};
 use gpui::{App, Context, Global};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,12 +19,56 @@ pub enum Popout {
     Menu,
     /// Network panel (right corner): connection, throughput, Wi-Fi list.
     Network,
-    /// Apps' tray icons (from the settings chip).
-    Tray,
+    Settings,
     /// CPU / RAM / storage gauges (from the CPU / RAM pill).
     Performance,
     /// Live preview of a window (hovering an app icon).
     Preview(Hwnd),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarElement {
+    Launcher,
+    Workspaces,
+    Dock,
+    Clock,
+    Media,
+    Performance,
+    Volume,
+    Network,
+    /// A button at the left end that opens a new terminal (it took the
+    /// place of the old battery element).
+    Shell,
+}
+
+impl TaskbarElement {
+    pub const ALL: [Self; 9] = [
+        Self::Launcher, Self::Workspaces, Self::Dock, Self::Clock, Self::Media,
+        Self::Performance, Self::Volume, Self::Network, Self::Shell,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Launcher => "Launcher",
+            Self::Workspaces => "Workspaces",
+            Self::Dock => "App dock",
+            Self::Clock => "Clock and date",
+            Self::Media => "Now playing",
+            Self::Performance => "Performance",
+            Self::Volume => "Volume",
+            Self::Network => "Network",
+            Self::Shell => "Shell",
+        }
+    }
+
+    /// A one-word label for tight spaces.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Clock => "Clock & date",
+            other => other.label(),
+        }
+    }
 }
 
 impl Popout {
@@ -30,13 +76,13 @@ impl Popout {
     /// overlay from the window's aspect ratio.
     pub fn size(self) -> (f32, f32) {
         match self {
-            Popout::Launcher => (560.0, 500.0),
+            Popout::Launcher => (920.0, 558.0),
             Popout::Dashboard => (740.0, 340.0),
             Popout::Media => (440.0, 172.0),
             Popout::Volume => (340.0, 132.0),
             Popout::Power => (320.0, 470.0),
             Popout::Network => (340.0, 560.0),
-            Popout::Tray => (240.0, 120.0),
+            Popout::Settings => (826.0, 700.0),
             Popout::Menu => (260.0, 200.0),
             Popout::Performance => (760.0, 290.0),
             Popout::Preview(_) => (300.0, 210.0),
@@ -66,6 +112,20 @@ pub struct Shell {
     pub volume: Option<sys::stats::Volume>,
     pub media: Option<sys::media::Media>,
     pub apps: Vec<sys::apps::AppEntry>,
+    /// Latest file search results and the query they answer.
+    pub files: (String, Vec<sys::files::FileHit>),
+    /// Launcher thumbnails by path, oldest first in `thumbs_order`; past
+    /// `THUMBS_MAX` the oldest are dropped (`thumbs_evicted` counts that).
+    pub thumbs: std::collections::HashMap<String, std::sync::Arc<gpui::RenderImage>>,
+    pub thumbs_order: std::collections::VecDeque<String>,
+    pub thumbs_evicted: u64,
+    /// Reaction images (None until listed).
+    pub reactions: Option<Vec<sys::extras::Reaction>>,
+    /// Clipboard history (None while loading) and a counter that changes with it.
+    pub clip_history: Option<Result<Vec<sys::extras::ClipEntry>, String>>,
+    pub clip_gen: u64,
+    pub jisho: (String, Vec<sys::extras::Word>),
+    pub translation: (String, Option<Result<sys::extras::Translation, String>>),
     /// HMONITOR with a fullscreen app in front.
     pub fullscreen: Option<isize>,
     pub flashing: Vec<Hwnd>,
@@ -80,10 +140,18 @@ pub struct Shell {
     pub wifi: Option<Vec<sys::netstats::WifiNet>>,
     /// The open right-click menu, if any.
     pub menu: Option<sys::menu::MenuData>,
+    /// A tray icon's own menu, shown inside the Settings popout.
+    pub tray_menu: Option<sys::traymenu::TrayMenu>,
     /// Apps' taskbar overlay badges: original image + description, per window.
     pub overlays: std::collections::HashMap<Hwnd, Overlay>,
     /// Apps' notification-area icons.
     pub tray: Vec<sys::tray::TrayIcon>,
+    /// Installed keyboard input languages and the active one.
+    pub keyboard: sys::keyboard::Keyboard,
+    /// Last seen frame of each window (previews of minimized windows).
+    pub snapshots: std::collections::HashMap<Hwnd, sys::snapshot::Snap>,
+    /// Signed-in user, Windows version and profile picture.
+    pub profile: sys::profile::Profile,
     /// User order of dock items (keys: "p:<pinned name>" / "o:<exe>").
     pub order: Vec<String>,
 
@@ -106,6 +174,9 @@ pub struct Shell {
     pub preview_group: Vec<Hwnd>,
     /// Monitors (by layout key) whose bar is translucent. Saved to disk.
     pub translucent: Vec<String>,
+    /// caelum starts when the user signs in (registry Run key).
+    pub autostart: bool,
+    hidden_elements: BTreeMap<String, Vec<TaskbarElement>>,
     hover_card: bool,
     hover_gen: u64,
 
@@ -117,6 +188,10 @@ impl Global for ShellHandle {}
 
 impl Shell {
     pub fn new(cfg: Config, cmds: flume::Sender<Cmd>) -> Self {
+        let profile = sys::profile::load(cfg.avatar_path().as_deref());
+        if let Some(t) = std::fs::read_to_string(theme_path()).ok().and_then(|s| crate::theme::Theme::from_key(&s)) {
+            crate::theme::set(t);
+        }
         Self {
             cfg,
             windows: Vec::new(),
@@ -126,6 +201,15 @@ impl Shell {
             volume: None,
             media: None,
             apps: Vec::new(),
+            files: (String::new(), Vec::new()),
+            thumbs: Default::default(),
+            thumbs_order: Default::default(),
+            thumbs_evicted: 0,
+            reactions: None,
+            clip_history: None,
+            clip_gen: 0,
+            jisho: (String::new(), Vec::new()),
+            translation: (String::new(), None),
             fullscreen: None,
             flashing: Vec::new(),
             monitors: Vec::new(),
@@ -137,8 +221,12 @@ impl Shell {
             throughput: std::collections::VecDeque::with_capacity(61),
             wifi: None,
             menu: None,
+            tray_menu: None,
             overlays: std::collections::HashMap::new(),
             tray: Vec::new(),
+            keyboard: Default::default(),
+            snapshots: std::collections::HashMap::new(),
+            profile,
             order: sys::pinned::load_order(),
             popout: None,
             popout_monitor: 0,
@@ -149,6 +237,8 @@ impl Shell {
             hover_icon: None,
             preview_group: Vec::new(),
             translucent: load_translucent(),
+            autostart: sys::autostart::is_enabled(),
+            hidden_elements: load_hidden_elements(),
             hover_card: false,
             hover_gen: 0,
             cmds,
@@ -177,6 +267,7 @@ impl Shell {
                 }
                 self.flashing.retain(|h| w.iter().any(|x| x.hwnd == *h));
                 self.overlays.retain(|h, _| w.iter().any(|x| x.hwnd == *h));
+                self.snapshots.retain(|h, _| w.iter().any(|x| x.hwnd == *h));
                 // A previewed window disappeared: close the preview.
                 if let Some(Popout::Preview(h)) = self.popout {
                     if !w.iter().any(|x| x.hwnd == h) {
@@ -199,8 +290,58 @@ impl Shell {
                 self.stats = s
             }
             Update::Volume(v) => self.volume = v,
-            Update::Media(m) => self.media = m,
+            Update::Media(m) => {
+                let next_cover = m.as_ref().and_then(|media| media.cover.as_ref());
+                if let Some(old) = self.media.as_ref().and_then(|media| media.cover.as_ref()) {
+                    if !next_cover.is_some_and(|next| std::sync::Arc::ptr_eq(old, next)) {
+                        cx.drop_image(old.original.clone(), None);
+                        if old.square.id != old.original.id {
+                            cx.drop_image(old.square.clone(), None);
+                        }
+                    }
+                }
+                self.media = m;
+            }
             Update::Apps(a) => self.apps = a,
+            Update::Files(q, hits) => {
+                if self.popout != Some(Popout::Launcher) {
+                    return;
+                }
+                self.files = (q, hits);
+            }
+            Update::Thumbs(t) => {
+                for (path, image) in t {
+                    if self.thumbs.insert(path.clone(), image).is_none() {
+                        self.thumbs_order.push_back(path);
+                    }
+                }
+                // a scroll through the whole gallery shouldn't keep every image in memory
+                const THUMBS_MAX: usize = 700;
+                while self.thumbs.len() > THUMBS_MAX {
+                    let Some(old) = self.thumbs_order.pop_front() else { break };
+                    if let Some(image) = self.thumbs.remove(&old) {
+                        cx.drop_image(image, None);
+                        self.thumbs_evicted += 1;
+                    }
+                }
+            }
+            Update::Reactions(r) => self.reactions = Some(r),
+            Update::ClipHistory(h) => {
+                self.clip_history = Some(h);
+                self.clip_gen += 1;
+            }
+            Update::Jisho(q, words) => self.jisho = (q, words),
+            Update::TrayMenu(m) => {
+                // only while the tray (in Settings) is still open
+                if self.popout != Some(Popout::Settings) {
+                    self.send(Cmd::TrayMenuPick(m.token, None));
+                    return;
+                }
+                if let Some(old) = self.tray_menu.replace(m) {
+                    self.send(Cmd::TrayMenuPick(old.token, None));
+                }
+            }
+            Update::Translation(q, t) => self.translation = (q, Some(t)),
             Update::Fullscreen(f) => self.fullscreen = f,
             Update::Flashing(f) => {
                 if debug {
@@ -222,8 +363,8 @@ impl Shell {
             }
             Update::Pinned(p) => self.pinned = p,
             Update::Weather(w) => self.weather = Some(w),
-            Update::ToggleTranslucent(m) => {
-                self.toggle_translucent(m, cx);
+            Update::OpenTaskbarSettings(monitor) => {
+                self.open(Popout::Settings, monitor, 0.0, cx);
                 return;
             }
             Update::Quit => {
@@ -231,6 +372,10 @@ impl Shell {
                 return;
             }
             Update::Disk(d) => self.disk = d,
+            Update::Keyboard(k) => self.keyboard = k,
+            Update::Snapshot(h, s) => {
+                self.snapshots.insert(h, s);
+            }
             Update::Throughput(t) => {
                 self.throughput.push_back(t);
                 while self.throughput.len() > 60 {
@@ -256,14 +401,15 @@ impl Shell {
             }
             Update::Menu(m) => {
                 // open it on the monitor that was clicked, centered on the cursor
-                let idx = self
-                    .monitors
-                    .iter()
-                    .position(|s| {
-                        let r = s.info.rect;
-                        m.x >= r.left && m.x < r.right && m.y >= r.top && m.y < r.bottom
-                    })
-                    .unwrap_or(0);
+                let idx = m.monitor.filter(|&index| index < self.monitors.len()).unwrap_or_else(|| {
+                    self.monitors
+                        .iter()
+                        .position(|s| {
+                            let r = s.info.rect;
+                            m.x >= r.left && m.x < r.right && m.y >= r.top && m.y < r.bottom
+                        })
+                        .unwrap_or(0)
+                });
                 let x = self
                     .monitors
                     .get(idx)
@@ -332,6 +478,7 @@ impl Shell {
 
     pub fn close_popout(&mut self, cx: &mut Context<Self>) {
         self.cancel_menu();
+        self.tray_menu_pick(None, cx);
         if self.popout.is_some() {
             if self.popout == Some(Popout::Network) {
                 self.send(Cmd::WifiPanel(false));
@@ -339,6 +486,17 @@ impl Shell {
             self.popout = None;
             cx.notify();
         }
+    }
+
+    /// Answer the open tray menu: an entry (then Settings closes, like a left
+    /// click on a tray icon) or None to just dismiss it.
+    pub fn tray_menu_pick(&mut self, id: Option<u32>, cx: &mut Context<Self>) {
+        let Some(m) = self.tray_menu.take() else { return };
+        self.send(Cmd::TrayMenuPick(m.token, id));
+        if id.is_some() {
+            self.close_popout(cx);
+        }
+        cx.notify();
     }
 
     /// Position of a dock key in the user's order (unknown keys go last).
@@ -461,6 +619,45 @@ impl Shell {
         self.close_popout(cx);
     }
 
+    pub fn show_taskbar_menu(&self, monitor: usize) {
+        self.send(Cmd::TaskbarMenu { monitor });
+    }
+
+    pub fn hidden_taskbar_elements(&self, monitor: usize) -> &[TaskbarElement] {
+        self.monitors
+            .get(monitor)
+            .and_then(|m| self.hidden_elements.get(&monitor_key(&m.info)))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    pub fn toggle_taskbar_element(&mut self, monitor: usize, element: TaskbarElement, cx: &mut Context<Self>) {
+        let Some(m) = self.monitors.get(monitor) else { return };
+        let key = monitor_key(&m.info);
+        let hidden = self.hidden_elements.entry(key.clone()).or_default();
+        if let Some(index) = hidden.iter().position(|&candidate| candidate == element) {
+            hidden.remove(index);
+            if hidden.is_empty() {
+                self.hidden_elements.remove(&key);
+            }
+        } else {
+            hidden.push(element);
+            if element == TaskbarElement::Dock {
+                if self.hover_icon.is_some_and(|(_, screen, _)| screen == monitor) {
+                    self.hover_icon = None;
+                    self.hover_gen += 1;
+                }
+                if self.popout_monitor == monitor && self.popout.is_some_and(Popout::is_preview) {
+                    self.close_popout(cx);
+                }
+            }
+        }
+        if let Ok(text) = toml::to_string_pretty(&self.hidden_elements) {
+            let _ = std::fs::write(hidden_elements_path(), text);
+        }
+        cx.notify();
+    }
+
     // ------------------------------------------------------------ translucency
 
     pub fn is_translucent(&self, monitor: usize) -> bool {
@@ -479,6 +676,34 @@ impl Shell {
         cx.notify();
     }
 
+    pub fn toggle_autostart(&mut self, cx: &mut Context<Self>) {
+        sys::autostart::set(!self.autostart);
+        self.autostart = sys::autostart::is_enabled();
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ theme / input
+
+    pub fn set_theme(&mut self, theme: crate::theme::Theme, cx: &mut Context<Self>) {
+        crate::theme::set(theme);
+        let _ = std::fs::write(theme_path(), theme.key());
+        cx.notify();
+    }
+
+    /// Japanese IME on (あ) / off (A).
+    pub fn set_ime(&mut self, hkl: isize, on: bool, cx: &mut Context<Self>) {
+        self.keyboard.current = hkl;
+        self.keyboard.ime_on = on;
+        self.send(Cmd::SetIme { hkl, on });
+        cx.notify();
+    }
+
+    pub fn set_keyboard_layout(&mut self, hkl: isize, cx: &mut Context<Self>) {
+        self.keyboard.current = hkl;
+        self.send(Cmd::SetKeyboardLayout(hkl));
+        cx.notify();
+    }
+
     /// Called when an icon is clicked: previews get out of the way.
     pub fn dismiss_preview(&mut self, cx: &mut Context<Self>) {
         self.hover_gen += 1;
@@ -493,6 +718,32 @@ impl Shell {
 /// layout (survives reboots as long as the display arrangement is the same).
 pub fn monitor_key(m: &Monitor) -> String {
     format!("{},{},{},{}", m.rect.left, m.rect.top, m.rect.right, m.rect.bottom)
+}
+
+fn theme_path() -> std::path::PathBuf {
+    crate::config::dir().join("theme.txt")
+}
+
+fn hidden_elements_path() -> std::path::PathBuf {
+    crate::config::dir().join("taskbar-elements.toml")
+}
+
+/// Hidden taskbar elements per screen. Names of elements that no longer
+/// exist (like "battery") are skipped instead of failing the whole file.
+fn load_hidden_elements() -> BTreeMap<String, Vec<TaskbarElement>> {
+    let Some(raw) = std::fs::read_to_string(hidden_elements_path())
+        .ok()
+        .and_then(|text| toml::from_str::<BTreeMap<String, Vec<String>>>(&text).ok())
+    else {
+        return BTreeMap::new();
+    };
+    raw.into_iter()
+        .map(|(screen, names)| {
+            let elements = names.iter().filter_map(|n| serde_json::from_value(serde_json::Value::String(n.clone())).ok()).collect();
+            (screen, elements)
+        })
+        .filter(|(_, elements): &(String, Vec<TaskbarElement>)| !elements.is_empty())
+        .collect()
 }
 
 fn load_translucent() -> Vec<String> {

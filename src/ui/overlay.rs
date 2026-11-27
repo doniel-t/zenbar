@@ -1,6 +1,6 @@
-//! The overlay window (one per monitor) that hosts every popout. It is a
-//! strip sitting right on top of the bar; it is shown only while a popout or
-//! a window preview is open.
+//! The overlay window (one per monitor) that hosts every popout. It is shown
+//! only while a popout or a window preview is open. A blurred backdrop can
+//! extend beneath a translucent bar.
 //!
 //! There is a single popout "surface" that grows up out of the bar (joined to
 //! it with concave fillets, so bar + popout read as one shape) and morphs its
@@ -34,7 +34,9 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 
 pub struct Overlay {
     pub(crate) shell: Entity<Shell>,
-    monitor: usize,
+    pub(crate) monitor: usize,
+    popout_height_px: i32,
+    full_backdrop: bool,
     pub(crate) focus: FocusHandle,
     clock: Clock,
     pub(crate) started: Instant,
@@ -50,6 +52,14 @@ pub struct Overlay {
     was_active: bool,
     /// One live thumbnail per window of the previewed app (None = minimized).
     thumbs: Vec<(isize, Option<Thumb>)>,
+    /// Last seen frames of the previewed windows that are minimized.
+    pub(crate) snaps: std::collections::HashMap<isize, crate::sys::snapshot::Snap>,
+    /// The preview sits against the left screen edge: draw it as a corner panel.
+    /// A preview or menu that would be pushed against the left screen edge:
+    /// drawn as a corner panel growing out of that edge instead.
+    left_corner: bool,
+    /// Retro theme: the popout's current wave image.
+    wave_image: super::retro::SharedWaveImage,
     blurred: Option<bool>,
     pub(crate) dash_tab: usize,
     pub(crate) wifi_page: usize,
@@ -60,16 +70,47 @@ pub struct Overlay {
     pub(crate) gauges: [Spring; 3],
     mixer_rows: usize,
     tray_count: usize,
+    lang_count: usize,
+    has_ime: bool,
 
     pub(crate) hover: Springs<SharedString>,
+    /// Smooth state transitions (selection, toggles) and bouncy pops (check marks).
+    pub(crate) springs: Springs<SharedString>,
+    pub(crate) pops: Springs<SharedString>,
+    /// When the current popout (or dashboard tab) appeared: the clock of
+    /// every spawn-in animation. Restarts whenever `anim_key` changes.
+    pub(crate) shown_at: std::time::Instant,
+    anim_key: Option<(Popout, usize)>,
+    /// Settings kaomoji: random start per open, manual shuffles, last shuffle.
+    pub(crate) kao_seed: usize,
+    pub(crate) kao_shift: usize,
+    pub(crate) kao_changed: Option<std::time::Instant>,
 
     // launcher
     pub(crate) query: String,
+    pub(crate) field: Entity<super::text_field::TextField>,
+    /// What the launcher searches (a typed prefix like `>` or `:r` switches it).
+    pub(crate) mode: super::launcher::Mode,
+    /// The launcher's action panel (Tab) is open, with this action selected.
+    pub(crate) actions: Option<usize>,
+    /// Thumbnails already asked for.
+    pub(crate) thumbs_asked: std::collections::HashSet<String>,
+    /// `Shell::thumbs_evicted` when `thumbs_asked` was last tidied.
+    pub(crate) thumbs_evicted_seen: u64,
+    /// The reaction gallery's scroll position (px, smooth).
+    pub(crate) gallery_scroll: Spring,
+    /// Results of the last query (render runs every frame while open).
+    pub(crate) results_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<super::launcher::Results>)>>,
     pub(crate) selected: usize,
     pub(crate) sel_y: Spring,
     pub(crate) scroll: usize,
     pub(crate) launcher_epoch: u64,
     pub(crate) usage: crate::sys::apps::Usage,
+    /// Last query sent to the file search (so each is asked once).
+    pub(crate) files_asked: String,
+
+    /// Where a tray icon was right-clicked (its menu opens there).
+    pub(crate) tray_menu_at: Point<Pixels>,
 
     // power
     pub(crate) armed: Option<crate::sys::power::PowerAction>,
@@ -83,9 +124,17 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    pub fn new(shell: Entity<Shell>, monitor: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        shell: Entity<Shell>,
+        monitor: usize,
+        popout_height_px: i32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field = cx.new(|cx| super::text_field::TextField::new(super::launcher::PLACEHOLDER, cx));
         let subs = vec![
             cx.observe(&shell, |this: &mut Self, _, cx| this.on_shell_changed(cx)),
+            cx.subscribe(&field, |this: &mut Self, _, ev: &super::text_field::FieldEvent, cx| this.on_field_event(ev, cx)),
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if window.is_window_active() {
                     this.was_active = true;
@@ -104,6 +153,8 @@ impl Overlay {
         Self {
             shell,
             monitor,
+            popout_height_px,
+            full_backdrop: false,
             focus: cx.focus_handle(),
             clock: Clock::new(),
             started: Instant::now(),
@@ -117,6 +168,9 @@ impl Overlay {
             activated: false,
             was_active: false,
             thumbs: Vec::new(),
+            snaps: std::collections::HashMap::new(),
+            left_corner: false,
+            wave_image: Default::default(),
             blurred: None,
             dash_tab: 0,
             wifi_page: 0,
@@ -126,13 +180,31 @@ impl Overlay {
             gauges: [Spring::new(0.0, SpringCfg::GENTLE); 3],
             mixer_rows: 0,
             tray_count: 0,
+            lang_count: 0,
+            has_ime: false,
             hover: Springs::new(SpringCfg::QUICK),
+            springs: Springs::new(SpringCfg::SMOOTH),
+            pops: Springs::new(SpringCfg { stiffness: 420.0, damping: 36.0 }),
+            shown_at: std::time::Instant::now(),
+            anim_key: None,
+            kao_seed: 0,
+            kao_shift: 0,
+            kao_changed: None,
             query: String::new(),
+            field,
+            mode: super::launcher::Mode::Search,
+            actions: None,
+            thumbs_asked: Default::default(),
+            thumbs_evicted_seen: 0,
+            gallery_scroll: Spring::new(0.0, super::launcher_view::SCROLL_CFG),
+            results_cache: Default::default(),
             selected: 0,
-            sel_y: Spring::new(0.0, SpringCfg::BOUNCY),
+            sel_y: Spring::new(0.0, super::launcher_view::SEL_CFG),
             scroll: 0,
             launcher_epoch: 0,
             usage: crate::sys::apps::Usage::load(),
+            files_asked: String::new(),
+            tray_menu_at: point(px(0.), px(0.)),
             armed: None,
             month_offset: 0,
             vol_drag: Spring::new(0.0, SpringCfg::SMOOTH),
@@ -152,6 +224,7 @@ impl Overlay {
         if let Some(t) = s.dash_tab_request {
             self.dash_tab = t;
         }
+        let mut reset_launcher = false;
         match requested {
             Some(p) => {
                 if self.shown != Some(p) {
@@ -164,14 +237,16 @@ impl Overlay {
                         self.content.snap(1.0);
                     }
                     self.shown = Some(p);
+                    self.kao_seed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.subsec_nanos() as usize / 1000)
+                        .unwrap_or(0);
+                    self.kao_changed = None;
                     self.armed = None;
                 }
                 if p == Popout::Launcher && epoch != self.launcher_epoch {
                     self.launcher_epoch = epoch;
-                    self.query.clear();
-                    self.selected = 0;
-                    self.scroll = 0;
-                    self.sel_y.snap(0.0);
+                    reset_launcher = true;
                 }
                 self.open.cfg = OPEN_CFG;
                 self.open.set(1.0);
@@ -179,6 +254,17 @@ impl Overlay {
                 let want_activate = !p.is_preview();
                 // Blur only behind real popouts — previews keep the screen crisp.
                 let want_blur = want_activate && s.cfg.blur;
+                let full_backdrop = want_blur && s.is_translucent(self.monitor);
+                if self.full_backdrop != full_backdrop {
+                    if let Some(m) = s.monitors.get(self.monitor) {
+                        let mut rect = m.info.rect;
+                        if !full_backdrop {
+                            rect.bottom = rect.top + self.popout_height_px;
+                        }
+                        s.send(Cmd::SetClientBounds(hwnd, rect));
+                        self.full_backdrop = full_backdrop;
+                    }
+                }
                 if self.blurred != Some(want_blur) {
                     self.blurred = Some(want_blur);
                     s.send(Cmd::Accent(hwnd, want_blur));
@@ -201,6 +287,9 @@ impl Overlay {
                 self.open.set(0.0);
             }
         }
+        if reset_launcher {
+            self.reset_launcher(cx);
+        }
         cx.notify();
     }
 
@@ -210,14 +299,22 @@ impl Overlay {
 
     fn step(&mut self, dt: f32) -> bool {
         let mut m = false;
-        for s in [&mut self.open, &mut self.x, &mut self.w, &mut self.h, &mut self.content, &mut self.sel_y, &mut self.vol_drag, &mut self.tab_ind] {
+        for s in [&mut self.open, &mut self.x, &mut self.w, &mut self.h, &mut self.content, &mut self.sel_y, &mut self.vol_drag, &mut self.tab_ind, &mut self.gallery_scroll] {
             m |= s.step(dt);
         }
         m |= self.hover.step(dt);
+        m |= self.springs.step(dt);
+        m |= self.pops.step(dt);
         for g in &mut self.gauges {
             m |= g.step(dt);
         }
         m
+    }
+
+    /// Linear spawn-in progress (0..1) of an element that starts `delay` s
+    /// after the popout appeared and takes `dur` s.
+    pub(crate) fn spawn_p(&self, delay: f32, dur: f32) -> f32 {
+        ((self.shown_at.elapsed().as_secs_f32() * super::ANIM_SPEED - delay) / dur).clamp(0.0, 1.0)
     }
 
     pub(crate) fn hoverable(&self, id: impl Into<SharedString>, cx: &mut Context<Self>) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
@@ -230,6 +327,15 @@ impl Overlay {
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "escape" {
+            cx.stop_propagation();
+            if self.shown == Some(Popout::Launcher) && self.launcher_escape(cx) {
+                return;
+            }
+            // Esc closes an open tray menu first, Settings stays
+            if self.shell.read(cx).tray_menu.is_some() {
+                self.shell.update(cx, |s, cx| s.tray_menu_pick(None, cx));
+                return;
+            }
             self.close(cx);
             return;
         }
@@ -243,9 +349,12 @@ impl Overlay {
         let n = self.thumbs.len().max(1) as f32;
         let max_w = PV_MAX_W.min(1000.0 / n - PV_PAD * 2.0 - PV_GAP).max(110.0);
         let mut th = PV_MAX_H;
-        for (_, t) in &self.thumbs {
-            if let Some(t) = t {
-                let (sw, sh) = t.size;
+        let size_of = |h: &isize, t: &Option<Thumb>| match t {
+            Some(t) => Some(t.size),
+            None => self.snaps.get(h).map(|s| s.size),
+        };
+        for (h, t) in &self.thumbs {
+            if let Some((sw, sh)) = size_of(h, t) {
                 th = th.min(max_w * sh / sw);
             }
         }
@@ -253,8 +362,8 @@ impl Overlay {
         let cards = self
             .thumbs
             .iter()
-            .map(|(h, t)| match t {
-                Some(t) => (*h, (th * t.size.0 / t.size.1).clamp(110.0, max_w), true),
+            .map(|(h, t)| match size_of(h, t) {
+                Some((sw, sh)) => (*h, (th * sw / sh).clamp(110.0, max_w), t.is_some()),
                 None => (*h, 150.0f32.min(max_w), false),
             })
             .collect();
@@ -273,15 +382,10 @@ impl Overlay {
                 (w, th + PV_HEAD + PV_PAD)
             }
             Popout::Dashboard => super::dashboard::tab_size(self.dash_tab),
+            Popout::Launcher => super::launcher_view::size(),
             Popout::Media => (800.0, 290.0),
             Popout::Menu => super::menu::menu_size(self.menu_items.as_slice()),
-            Popout::Tray => {
-                use super::popouts::{TRAY_CELL, TRAY_COLS, TRAY_GAP, TRAY_HEAD, TRAY_PAD};
-                let n = self.tray_count.max(1);
-                let rows = n.div_ceil(TRAY_COLS) as f32;
-                let w = TRAY_PAD * 2.0 + TRAY_COLS as f32 * TRAY_CELL + (TRAY_COLS as f32 - 1.0) * TRAY_GAP;
-                (w, TRAY_PAD * 2.0 + TRAY_HEAD + rows * TRAY_CELL + (rows - 1.0) * TRAY_GAP)
-            }
+            Popout::Settings => super::settings::settings_size(self.tray_count, self.lang_count, self.has_ime),
             Popout::Volume => {
                 // master volume + one row per app in the mixer
                 use super::popouts::{MASTER_H, MIXER_MAX, MIXER_ROW_H};
@@ -301,8 +405,14 @@ impl Overlay {
         };
         let dest = self.my_hwnd(s);
         let mut old = std::mem::take(&mut self.thumbs);
+        self.snaps.clear();
         for h in group {
             let minimized = s.windows.iter().find(|w| w.hwnd == h).is_none_or(|w| w.minimized);
+            if minimized {
+                if let Some(snap) = s.snapshots.get(&h) {
+                    self.snaps.insert(h, snap.clone());
+                }
+            }
             let existing = old.iter().position(|(x, _)| *x == h).map(|i| old.remove(i));
             let thumb = match existing {
                 Some((_, Some(t))) if !minimized => Some(t),
@@ -319,7 +429,9 @@ impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dt = self.clock.tick();
         let vw = f32::from(window.viewport_size().width);
-        let vh = f32::from(window.viewport_size().height);
+        // The surface and thumbnails stay anchored to the top of the bar,
+        // even when the overlay window stretches behind it.
+        let vh = self.popout_height_px as f32 / window.scale_factor();
         let (radius, edge, dim) = {
             let c = &self.shell.read(cx).cfg;
             (c.radius, crate::sys::shell::edge_bulge(c.corner_width.max(0.0)), c.dim)
@@ -328,6 +440,8 @@ impl Render for Overlay {
         self.sync_thumbs(cx);
         self.mixer_rows = self.shell.read(cx).mixer.len();
         self.tray_count = self.shell.read(cx).tray.iter().filter(|i| !i.hidden).count();
+        self.lang_count = self.shell.read(cx).keyboard.langs.len();
+        self.has_ime = self.shell.read(cx).keyboard.langs.iter().any(|l| l.ime);
         if let Some(m) = &self.shell.read(cx).menu {
             if self.menu_items != m.items {
                 self.menu_items = m.items.clone();
@@ -336,10 +450,16 @@ impl Render for Overlay {
         }
 
         if let Some(p) = self.shown {
-            let (tw, th) = self.target_size(p);
-            let anchor = self.shell.read(cx).anchor_x;
+            let (tw, mut th) = self.target_size(p);
+            if matches!(p, Popout::Menu | Popout::Settings) {
+                th = th.min(vh);
+            }
+            // the launcher always flies out of the middle of the bar
+            let anchor = if p == Popout::Launcher { vw / 2.0 } else { self.shell.read(cx).anchor_x };
             let margin = FILLET + edge + 6.0;
             let cxp = anchor.clamp(tw / 2.0 + margin, (vw - tw / 2.0 - margin).max(tw / 2.0));
+            // a preview or menu that would be pushed against the left edge hugs it instead
+            self.left_corner = (p.is_preview() || p == Popout::Menu) && anchor < tw / 2.0 + margin;
             if self.open.value < 0.05 && self.open.target > 0.5 {
                 // fresh open: start at the destination and grow out of the bar
                 self.x.snap(cxp);
@@ -351,8 +471,12 @@ impl Render for Overlay {
             self.h.set(th);
         }
 
-        if self.open.target > 0.5 && self.activated && !self.focus.is_focused(window) {
-            window.focus(&self.focus);
+        if self.open.target > 0.5 && self.activated {
+            // the launcher's text field takes the keyboard, everything else the overlay
+            let want = if self.shown == Some(Popout::Launcher) { self.field.read(cx).focus.clone() } else { self.focus.clone() };
+            if !want.is_focused(window) {
+                window.focus(&want);
+            }
         }
 
         let moving = self.step(dt);
@@ -371,10 +495,9 @@ impl Render for Overlay {
         // ---- geometry -------------------------------------------------------
         let (w, h) = (self.w.value.max(1.0), self.h.value.max(1.0));
         let sh = (h * open).max(0.0); // surface height grows out of the bar
-        // The launcher lives in the bottom-left corner and the power panel in the
-        // bottom-right one: flush with the screen edge, growing out of the corner.
-        let corner_l = self.shown == Some(Popout::Launcher);
-        let corner_r = matches!(self.shown, Some(Popout::Power | Popout::Network));
+        // Corner panels grow out of the matching screen edge.
+        let corner_l = self.shown.is_some_and(|p| p.is_preview() || p == Popout::Menu) && self.left_corner;
+        let corner_r = matches!(self.shown, Some(Popout::Power | Popout::Network | Popout::Settings));
         let corner = corner_l || corner_r;
         let left = if corner_l {
             0.0
@@ -408,6 +531,19 @@ impl Render for Overlay {
             }
         }
 
+        // Restart the spawn-in animations whenever a popout / tab appears.
+        let anim_key = self.shown.map(|p| (p, if p == Popout::Dashboard { self.dash_tab } else { 0 }));
+        if anim_key != self.anim_key {
+            self.anim_key = anim_key;
+            self.shown_at = std::time::Instant::now();
+            // gauges sweep up from empty
+            if matches!(anim_key, Some((Popout::Performance, _)) | Some((Popout::Dashboard, 0 | 2))) {
+                for g in &mut self.gauges {
+                    g.snap(0.0);
+                }
+            }
+        }
+
         let content = match self.shown {
             Some(Popout::Launcher) => self.launcher(window, cx).into_any_element(),
             Some(Popout::Dashboard) => self.dashboard_tabs(window, cx).into_any_element(),
@@ -415,7 +551,7 @@ impl Render for Overlay {
             Some(Popout::Volume) => self.volume(window, cx).into_any_element(),
             Some(Popout::Power) => self.power(window, cx).into_any_element(),
             Some(Popout::Network) => self.network_panel(cx).into_any_element(),
-            Some(Popout::Tray) => self.tray(cx).into_any_element(),
+            Some(Popout::Settings) => self.settings(self.monitor, cx).into_any_element(),
             Some(Popout::Menu) => self.menu_view(cx).into_any_element(),
             Some(Popout::Performance) => div().size_full().p(px(12.)).child(self.performance_tab(cx)).into_any_element(),
             Some(Popout::Preview(_)) => {
@@ -431,15 +567,34 @@ impl Render for Overlay {
             window.request_animation_frame();
         }
 
-        let surface_color = theme::ca(theme::SURFACE, theme::SURFACE_ALPHA);
+        let surface_color = theme::ca(theme::BAR_SURFACE(), theme::SURFACE_ALPHA);
         let is_preview = self.shown.is_some_and(|p| p.is_preview());
+
+        // Retro theme: the shared dithered waves behind the content.
+        let retro_dither = (theme::current().retro_effects() && !is_preview && self.shown.is_some()).then(|| {
+            let shape = super::retro::Shape {
+                w,
+                h,
+                surface_h: sh,
+                r_tl: if corner_l { 0.0 } else { r_top },
+                r_tr: if corner_r { 0.0 } else { r_top },
+            };
+            // the content canvas's top-left, relative to the bar's top edge
+            super::retro::screen_dither(
+                super::retro::Screen::of(self.shell.read(cx), self.monitor),
+                (left, -h),
+                shape,
+                theme::ca(theme::PRIMARY(), 0.06),
+                self.wave_image.clone(),
+            )
+        });
 
         div()
             .id("overlay-root")
             .size_full()
             .relative()
-            .font_family(theme::FONT)
-            .text_color(theme::c(theme::ON_SURFACE))
+            .font_family(theme::font())
+            .text_color(theme::c(theme::ON_SURFACE()))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _w, cx| this.close(cx)))
@@ -526,6 +681,7 @@ impl Render for Overlay {
                             this.shell.update(cx, |s, cx| s.card_hover(*hovered, cx));
                         }
                     }))
+                    .children(retro_dither)
                     .child(
                         // content is laid out at its full size and anchored to the
                         // bottom, so the growing surface reveals it from the bar up.

@@ -21,7 +21,9 @@ pub struct Config {
     pub corner_taper: f32,
     /// Hide the native Windows taskbar while caelum runs (restored on exit).
     pub hide_taskbar: bool,
-    /// Global hotkey that opens the launcher, e.g. "alt+space", "ctrl+alt+space".
+    /// Global hotkey that opens the launcher, e.g. "ctrl+space", "alt+space".
+    /// Combos Windows reserves (Win + Space switches input languages) are
+    /// intercepted, so Windows no longer sees them.
     pub launcher_hotkey: String,
     /// 24h clock.
     pub clock_24h: bool,
@@ -53,6 +55,40 @@ pub struct Config {
     pub previews: bool,
     /// Hover delay before the first preview appears (ms).
     pub preview_delay_ms: u64,
+    /// The launcher's start page: groups of apps (by their Start menu name)
+    /// and folders / programs (by path, `~` = your user folder). Write
+    /// "Label | path" to give a path its own name.
+    pub launcher_home: Vec<HomeGroup>,
+    /// Folder the launcher's `:r` mode shows (sub folders included).
+    pub reaction_dir: String,
+    /// DeepL API key for translations in the launcher's `:j` mode (free keys
+    /// end in ":fx"; get one at deepl.com/pro-api). Empty = no translations.
+    pub deepl_key: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HomeGroup {
+    pub title: String,
+    pub items: Vec<String>,
+}
+
+fn group(title: &str, items: &[&str]) -> HomeGroup {
+    HomeGroup { title: title.into(), items: items.iter().map(|s| s.to_string()).collect() }
+}
+
+/// `~` → the user folder, `%VAR%` → its value.
+pub fn expand_path(p: &str) -> String {
+    let mut out = p.trim().to_string();
+    if let Some(rest) = out.strip_prefix('~') {
+        out = format!("{}{rest}", std::env::var("USERPROFILE").unwrap_or_default());
+    }
+    while let Some(start) = out.find('%') {
+        let Some(len) = out[start + 1..].find('%') else { break };
+        let name = &out[start + 1..start + 1 + len];
+        let value = std::env::var(name).unwrap_or_default();
+        out = format!("{}{value}{}", &out[..start], &out[start + 2 + len..]);
+    }
+    out
 }
 
 impl Default for Config {
@@ -64,7 +100,7 @@ impl Default for Config {
             corner_height: 120.0,
             corner_taper: 0.35,
             hide_taskbar: true,
-            launcher_hotkey: "alt+space".into(),
+            launcher_hotkey: "ctrl+space".into(),
             clock_24h: true,
             hide_on_fullscreen: true,
             apps_per_monitor: true,
@@ -80,6 +116,21 @@ impl Default for Config {
             icon_mono: true,
             previews: true,
             preview_delay_ms: 350,
+            launcher_home: vec![
+                group("Web & AI", &["Zen", "Claude", "ChatGPT"]),
+                group("Social", &["Discord", "WhatsApp"]),
+                group(
+                    "Create",
+                    &["VS Code | Visual Studio Code", "Clip Studio | C:\\Program Files\\CELSYS\\CLIP STUDIO 1.5\\CLIP STUDIO PAINT\\CLIPStudioPaint.exe"],
+                ),
+                group("Games", &["League | League of Legends", "VALORANT", "Deadlock"]),
+                group(
+                    "Folders",
+                    &["Discord Pfps | ~\\Pictures\\Discord Pfps", "Reactions | ~\\Pictures\\Reaction Images", "Dokumente | ~\\Documents"],
+                ),
+            ],
+            reaction_dir: "~\\Pictures\\Reaction Images".into(),
+            deepl_key: String::new(),
         }
     }
 }

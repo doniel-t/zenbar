@@ -15,6 +15,7 @@ const PAD: f32 = 6.0;
 const CHECK: &str = "\u{E73E}";
 
 pub fn menu_size(items: &[MenuItem]) -> (f32, f32) {
+    // (also used for the tray menus in Settings)
     let h: f32 = items
         .iter()
         .map(|i| if i.separator { SEP_H } else if i.header { HEADER_H } else { ROW_H })
@@ -26,23 +27,43 @@ impl Overlay {
     pub(crate) fn menu_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let items = self.menu_items.clone();
         let images = self.menu_images.clone();
-        let any_checkable = items.iter().any(|i| i.checked);
+        let rows = self.menu_rows(items, images, "menu", |this, id, cx| this.shell.update(cx, |s, cx| s.menu_pick(id, cx)), cx);
         div()
+            .id("context-menu-items")
             .size_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .p(px(PAD))
-            .children(items.into_iter().enumerate().map(|(i, it)| {
+            .children(rows)
+    }
+
+    /// The rows of a menu (shared by the right-click menus and tray menus):
+    /// `pick` runs with the id of the entry clicked.
+    pub(crate) fn menu_rows(
+        &mut self,
+        items: Vec<MenuItem>,
+        images: Vec<Option<std::sync::Arc<RenderImage>>>,
+        prefix: &'static str,
+        pick: fn(&mut Overlay, u32, &mut Context<Overlay>),
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let any_checkable = items.iter().any(|i| i.checked);
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(i, it)| {
                 if it.header {
                     return div()
                         .h(px(HEADER_H))
+                        .flex_none()
                         .flex()
                         .items_end()
                         .pb(px(4.))
                         .px(px(12.))
                         .text_size(px(11.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme::c(theme::DIM))
+                        .text_color(theme::c(theme::DIM()))
                         .child(it.label.to_uppercase())
                         .into_any_element();
                 }
@@ -50,24 +71,25 @@ impl Overlay {
                 if it.separator {
                     return div()
                         .h(px(SEP_H))
+                        .flex_none()
                         .flex()
                         .items_center()
                         .px(px(10.))
-                        .child(div().h(px(1.)).w_full().bg(theme::ca(theme::OUTLINE, 0.6)))
+                        .child(div().h(px(1.)).w_full().bg(theme::ca(theme::OUTLINE(), 0.6)))
                         .into_any_element();
                 }
-                let key: SharedString = format!("menu-{i}").into();
+                let key: SharedString = format!("{prefix}-{i}").into();
                 let hv = if it.enabled { self.hover.get(&key) } else { 0.0 };
                 let id = it.id;
                 let fg = if !it.enabled {
-                    theme::OUTLINE
+                    theme::OUTLINE()
                 } else if it.danger {
-                    theme::ERROR
+                    theme::ERROR()
                 } else {
-                    theme::ON_SURFACE
+                    theme::ON_SURFACE()
                 };
                 div()
-                    .id(("menu-item", i))
+                    .id((prefix, i))
                     .h(px(ROW_H))
                     .flex_none()
                     .flex()
@@ -75,11 +97,9 @@ impl Overlay {
                     .gap(px(10.))
                     .px(px(12.))
                     .rounded(px(10.))
-                    .bg(theme::ca(if it.danger { theme::ERROR_CONT } else { theme::PRIMARY_CONT }, hv * 0.85))
+                    .bg(theme::ca(if it.danger { theme::ERROR_CONT() } else { theme::PRIMARY_CONT() }, hv * 0.85))
                     .when(it.enabled, |d| {
-                        d.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                            this.shell.update(cx, |s, cx| s.menu_pick(id, cx));
-                        }))
+                        d.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| pick(this, id, cx)))
                     })
                     .on_hover(self.hoverable(key, cx))
                     .child(
@@ -93,9 +113,9 @@ impl Overlay {
                                     it.icon,
                                     13.0,
                                     if !it.enabled {
-                                        theme::ca(theme::OUTLINE, 1.0)
+                                        theme::ca(theme::OUTLINE(), 1.0)
                                     } else if it.danger {
-                                        theme::ca(theme::ERROR, 1.0)
+                                        theme::ca(theme::ERROR(), 1.0)
                                     } else {
                                         theme::ca(0xffffff, 0.92)
                                     },
@@ -110,7 +130,7 @@ impl Overlay {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_size(px(13.))
-                            .text_color(mix(fg, if it.danger { theme::ERROR } else { theme::PRIMARY }, hv * 0.35))
+                            .text_color(mix(fg, if it.danger { theme::ERROR() } else { theme::PRIMARY() }, hv * 0.35))
                             .child(it.label.clone()),
                     )
                     .when(any_checkable, |d| {
@@ -119,10 +139,11 @@ impl Overlay {
                                 .w(px(14.))
                                 .flex()
                                 .justify_center()
-                                .when(it.checked, |d| d.child(icon(CHECK, 11.0, theme::c(theme::PRIMARY)))),
+                                .when(it.checked, |d| d.child(icon(CHECK, 11.0, theme::c(theme::PRIMARY())))),
                         )
                     })
                     .into_any_element()
-            }))
+            })
+            .collect()
     }
 }

@@ -1,9 +1,16 @@
 pub mod bar;
+mod calc;
 pub mod dashboard;
+mod kana;
+pub mod launcher;
+mod launcher_view;
 pub mod menu;
 pub mod network;
 pub mod overlay;
 pub mod popouts;
+pub mod retro;
+pub mod settings;
+mod text_field;
 
 use crate::anim::{Spring, SpringCfg};
 use crate::theme;
@@ -28,7 +35,7 @@ pub fn text_width(window: &Window, text: &str, size: f32, weight: FontWeight) ->
     if text.is_empty() {
         return 0.0;
     }
-    let mut f = font(theme::FONT);
+    let mut f = font(theme::font());
     f.weight = weight;
     let run = TextRun {
         len: text.len(),
@@ -79,6 +86,72 @@ impl<K: Hash + Eq + Clone> Springs<K> {
     pub fn retain(&mut self, f: impl Fn(&K) -> bool) {
         self.map.retain(|k, _| f(k));
     }
+}
+
+// ------------------------------------------------------------ entrances
+
+/// Playback speed of every spawn-in animation (1 = as authored; higher = faster).
+pub const ANIM_SPEED: f32 = 1.4;
+
+/// Where a spawning element comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+pub fn ease_out_cubic(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+/// Ease out with a soft overshoot past the target before settling.
+pub fn ease_out_back(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let (c1, c3) = (0.35, 1.35);
+    1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+}
+
+/// Spawn-in: fade in while gliding `dist` px in from `from`, overshooting a
+/// touch and settling. `p` is the linear progress (0..1).
+pub fn enter<E: Styled>(e: E, p: f32, from: Dir, dist: f32) -> E {
+    let fade = ease_out_cubic((p * 1.35).min(1.0));
+    let off = (1.0 - ease_out_back(p)) * dist;
+    let e = e.opacity(fade).relative();
+    match from {
+        Dir::Left => e.left(px(-off)),
+        Dir::Right => e.left(px(off)),
+        Dir::Top => e.top(px(-off)),
+        Dir::Bottom => e.top(px(off)),
+    }
+}
+
+/// The fonts the Retro theme uses (Geist, SIL Open Font License; see
+/// `assets/fonts/OFL-Geist.txt`).
+pub fn retro_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
+    vec![
+        include_bytes!("assets/fonts/GeistPixel-Grid.ttf").as_slice().into(),
+        include_bytes!("assets/fonts/GeistMono-Regular.ttf").as_slice().into(),
+        include_bytes!("assets/fonts/GeistMono-Medium.ttf").as_slice().into(),
+        include_bytes!("assets/fonts/GeistMono-SemiBold.ttf").as_slice().into(),
+        include_bytes!("assets/fonts/GeistMono-Bold.ttf").as_slice().into(),
+    ]
+}
+
+/// Retro: cards and panels lose their surface and border, so the content
+/// sits directly on the dithered background. Other themes are unchanged.
+pub fn retro_edge<E: Styled>(e: E) -> E {
+    if theme::retro() {
+        e.bg(transparent_black()).border_0()
+    } else {
+        e
+    }
+}
+
+/// `border_1()`, except in Retro (which has no borders).
+pub fn border_1<E: Styled>(e: E) -> E {
+    if theme::retro() { e } else { e.border_1() }
 }
 
 /// Blend two hex colors.

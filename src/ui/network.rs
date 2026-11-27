@@ -2,7 +2,7 @@
 //! upload with a 60s history graph, and available Wi-Fi networks (3 per page).
 
 use super::overlay::Overlay;
-use super::{icon, mix};
+use super::{Dir, enter, icon, mix};
 use crate::sys::Cmd;
 use crate::sys::netstats::Throughput;
 use crate::sys::network::NetKind;
@@ -27,7 +27,7 @@ fn rate(bps: f64) -> String {
 }
 
 fn section(t: &'static str) -> Div {
-    div().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(theme::c(theme::DIM)).child(t)
+    div().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(theme::c(theme::DIM())).child(t)
 }
 
 /// Wi-Fi strength as four ascending bars.
@@ -42,8 +42,8 @@ pub(crate) fn wifi_bars(signal: f32, color: u32, h: f32) -> Div {
             div()
                 .w(px(h * 0.22))
                 .h(px(h * (0.28 + i as f32 * 0.24)))
-                .rounded(px(1.))
-                .bg(theme::c(if i < lit { color } else { theme::OUTLINE }))
+                .rounded(px(theme::rad(1.)))
+                .bg(theme::c(if i < lit { color } else { theme::OUTLINE() }))
         }))
 }
 
@@ -98,24 +98,24 @@ impl Overlay {
 
         // ---- current connection
         let (kind_label, status, status_color) = match net.kind {
-            NetKind::None => ("Not connected", "Offline", theme::ERROR),
-            NetKind::Ethernet => ("Ethernet", if net.internet { "Connected · Internet" } else { "Connected · No internet" }, if net.internet { theme::GREEN } else { theme::YELLOW }),
-            NetKind::Wifi => ("Wi-Fi", if net.internet { "Connected · Internet" } else { "Connected · No internet" }, if net.internet { theme::GREEN } else { theme::YELLOW }),
-            NetKind::Cellular => ("Cellular", if net.internet { "Connected · Internet" } else { "Connected · No internet" }, if net.internet { theme::GREEN } else { theme::YELLOW }),
+            NetKind::None => ("Not connected", "Offline", theme::ERROR()),
+            NetKind::Ethernet => ("Ethernet", if net.internet { "Connected · Internet" } else { "Connected · No internet" }, if net.internet { theme::GREEN() } else { theme::YELLOW() }),
+            NetKind::Wifi => ("Wi-Fi", if net.internet { "Connected · Internet" } else { "Connected · No internet" }, if net.internet { theme::GREEN() } else { theme::YELLOW() }),
+            NetKind::Cellular => ("Cellular", if net.internet { "Connected · Internet" } else { "Connected · No internet" }, if net.internet { theme::GREEN() } else { theme::YELLOW() }),
         };
         let big_icon = match net.kind {
-            NetKind::Ethernet => icon(ic::ETHERNET, 22.0, theme::c(theme::PRIMARY)).into_any_element(),
-            NetKind::None => wifi_bars(0.0, theme::PRIMARY, 20.0).into_any_element(),
-            _ => wifi_bars(net.bars as f32 / 5.0, theme::PRIMARY, 20.0).into_any_element(),
+            NetKind::Ethernet => icon(ic::ETHERNET, 22.0, theme::c(theme::PRIMARY())).into_any_element(),
+            NetKind::None => wifi_bars(0.0, theme::PRIMARY(), 20.0).into_any_element(),
+            _ => wifi_bars(net.bars as f32 / 5.0, theme::PRIMARY(), 20.0).into_any_element(),
         };
         let connection = div()
             .flex()
             .items_center()
             .gap(px(14.))
             .p(px(14.))
-            .rounded(px(16.))
-            .bg(theme::c(theme::CONTAINER))
-            .child(div().size(px(46.)).rounded(px(14.)).bg(theme::c(theme::PRIMARY_CONT)).flex().items_center().justify_center().child(big_icon))
+            .rounded(px(theme::rad(16.)))
+            .bg(theme::c(theme::CONTAINER()))
+            .child(div().size(px(46.)).rounded(px(theme::rad(14.))).bg(theme::c(theme::PRIMARY_CONT())).flex().items_center().justify_center().child(big_icon))
             .child(
                 div()
                     .flex_1()
@@ -131,7 +131,7 @@ impl Overlay {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .text_size(px(12.))
-                                .text_color(theme::c(theme::ON_SURFACE_VAR))
+                                .text_color(theme::c(theme::ON_SURFACE_VAR()))
                                 .child(net.name.clone()),
                         )
                     })
@@ -141,7 +141,7 @@ impl Overlay {
                             .items_center()
                             .gap(px(6.))
                             .child(div().size(px(7.)).rounded_full().bg(theme::c(status_color)))
-                            .child(div().text_size(px(11.5)).text_color(theme::c(theme::DIM)).child(status)),
+                            .child(div().text_size(px(11.5)).text_color(theme::c(theme::DIM())).child(status)),
                     ),
             );
 
@@ -157,7 +157,7 @@ impl Overlay {
                         .items_center()
                         .gap(px(8.))
                         .child(icon(glyph, 12.0, theme::c(color)))
-                        .child(div().flex_1().text_size(px(12.)).text_color(theme::c(theme::ON_SURFACE_VAR)).child(label))
+                        .child(div().flex_1().text_size(px(12.)).text_color(theme::c(theme::ON_SURFACE_VAR())).child(label))
                         .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(rate(value))),
                 )
                 .child(sparkline(series, color))
@@ -169,10 +169,10 @@ impl Overlay {
             .flex_col()
             .gap(px(12.))
             .p(px(14.))
-            .rounded(px(16.))
-            .bg(theme::c(theme::CONTAINER))
-            .child(speed_row(DOWN, "Download", now.down, theme::PRIMARY, downs))
-            .child(speed_row(UP, "Upload", now.up, theme::TERTIARY, ups));
+            .rounded(px(theme::rad(16.)))
+            .bg(theme::c(theme::CONTAINER()))
+            .child(speed_row(DOWN, "Download", now.down, theme::PRIMARY(), downs))
+            .child(speed_row(UP, "Upload", now.up, theme::TERTIARY(), ups));
 
         // ---- Wi-Fi list
         let wifi_section = match wifi {
@@ -182,7 +182,7 @@ impl Overlay {
                 .items_center()
                 .justify_center()
                 .text_size(px(12.))
-                .text_color(theme::c(theme::DIM))
+                .text_color(theme::c(theme::DIM()))
                 .child("No Wi-Fi adapter")
                 .into_any_element(),
             Some(list) if list.is_empty() => div()
@@ -191,7 +191,7 @@ impl Overlay {
                 .items_center()
                 .justify_center()
                 .text_size(px(12.))
-                .text_color(theme::c(theme::DIM))
+                .text_color(theme::c(theme::DIM()))
                 .child("Searching for networks…")
                 .into_any_element(),
             Some(list) => {
@@ -209,18 +209,18 @@ impl Overlay {
                         .items_center()
                         .gap(px(12.))
                         .px(px(12.))
-                        .rounded(px(12.))
+                        .rounded(px(theme::rad(12.)))
                         .cursor_pointer()
                         .bg(if n.connected {
-                            theme::ca(theme::PRIMARY_CONT, 0.6 + 0.3 * hv)
+                            theme::ca(theme::PRIMARY_CONT(), 0.6 + 0.3 * hv)
                         } else {
-                            theme::ca(theme::CONTAINER_HIGH, hv)
+                            theme::ca(theme::CONTAINER_HIGH(), hv)
                         })
                         .on_hover(self.hoverable(key, cx))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                             this.shell.read(cx).send(Cmd::WifiConnect { profile: profile.clone() });
                         }))
-                        .child(wifi_bars(n.signal as f32 / 100.0, if n.connected { theme::PRIMARY } else { theme::ON_SURFACE }, 14.0))
+                        .child(wifi_bars(n.signal as f32 / 100.0, if n.connected { theme::PRIMARY() } else { theme::ON_SURFACE() }, 14.0))
                         .child(
                             div()
                                 .flex_1()
@@ -228,7 +228,7 @@ impl Overlay {
                                 .flex()
                                 .flex_col()
                                 .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.)).child(n.ssid.clone()))
-                                .child(div().text_size(px(10.5)).text_color(theme::c(theme::DIM)).child(if n.connected {
+                                .child(div().text_size(px(10.5)).text_color(theme::c(theme::DIM())).child(if n.connected {
                                     "Connected".to_string()
                                 } else if n.profile.is_some() {
                                     format!("Saved · {}%", n.signal)
@@ -236,18 +236,18 @@ impl Overlay {
                                     format!("{}%", n.signal)
                                 })),
                         )
-                        .when(n.secured, |d| d.child(icon(ic::LOCK, 11.0, theme::c(theme::DIM))))
+                        .when(n.secured, |d| d.child(icon(ic::LOCK, 11.0, theme::c(theme::DIM()))))
                 }).collect::<Vec<_>>();
                 let nav = |id: &'static str, glyph: &'static str, enabled: bool, delta: i32, this: &Self, cx: &mut Context<Self>| {
                     let hv = this.hover.get(&id.into());
                     div()
                         .id(id)
                         .size(px(26.))
-                        .rounded(px(8.))
+                        .rounded(px(theme::rad(8.)))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(enabled, |d| d.cursor_pointer().bg(theme::ca(theme::CONTAINER_HIGHEST, hv)))
+                        .when(enabled, |d| d.cursor_pointer().bg(theme::ca(theme::CONTAINER_HIGHEST(), hv)))
                         .on_hover(this.hoverable(id, cx))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                             if enabled {
@@ -255,7 +255,7 @@ impl Overlay {
                                 cx.notify();
                             }
                         }))
-                        .child(icon(glyph, 10.0, theme::c(if enabled { theme::ON_SURFACE } else { theme::OUTLINE })))
+                        .child(icon(glyph, 10.0, theme::c(if enabled { theme::ON_SURFACE() } else { theme::OUTLINE() })))
                 };
                 div()
                     .flex()
@@ -274,7 +274,7 @@ impl Overlay {
                                     .items_center()
                                     .gap(px(4.))
                                     .child(nav("wifi-prev", ic::CHEVRON_L, page > 0, -1, self, cx))
-                                    .child(div().text_size(px(11.)).text_color(theme::c(theme::DIM)).child(format!("{}/{}", page + 1, pages)))
+                                    .child(div().text_size(px(11.)).text_color(theme::c(theme::DIM())).child(format!("{}/{}", page + 1, pages)))
                                     .child(nav("wifi-next", ic::CHEVRON_R, page + 1 < pages, 1, self, cx)),
                             ),
                     )
@@ -284,34 +284,37 @@ impl Overlay {
         };
 
         let settings_hv = self.hover.get(&"net-settings".into());
+        // every card glides in from the right, staggered
+        const DUR: f32 = 0.6;
+        const DIST: f32 = 48.0;
         div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(10.))
             .p(px(14.))
-            .child(div().h(px(18.)).px(px(4.)).child(section("NETWORK")))
-            .child(connection)
-            .child(speeds)
-            .child(wifi_section)
+            .child(enter(div(), self.spawn_p(0.02, DUR), Dir::Right, DIST).h(px(18.)).px(px(4.)).child(section("NETWORK")))
+            .child(enter(super::retro_edge(connection), self.spawn_p(0.08, DUR), Dir::Right, DIST))
+            .child(enter(super::retro_edge(speeds), self.spawn_p(0.14, DUR), Dir::Right, DIST))
+            .child(enter(div(), self.spawn_p(0.20, DUR), Dir::Right, DIST).child(wifi_section))
             .child(div().flex_1())
             .child(
-                div()
+                enter(div(), self.spawn_p(0.26, DUR), Dir::Right, DIST)
                     .id("net-settings")
                     .h(px(40.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .gap(px(8.))
-                    .rounded(px(12.))
+                    .rounded(px(theme::rad(12.)))
                     .cursor_pointer()
-                    .bg(mix(theme::CONTAINER, theme::CONTAINER_HIGHEST, settings_hv))
+                    .bg(mix(theme::CONTAINER(), theme::CONTAINER_HIGHEST(), settings_hv))
                     .on_hover(self.hoverable("net-settings", cx))
                     .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
                         this.shell.read(cx).send(Cmd::LaunchPath("ms-settings:network".into()));
                         this.close(cx);
                     }))
-                    .child(icon(SETTINGS, 12.0, theme::c(theme::ON_SURFACE_VAR)))
+                    .child(icon(SETTINGS, 12.0, theme::c(theme::ON_SURFACE_VAR())))
                     .child(div().text_size(px(12.5)).child("Network settings")),
             )
     }

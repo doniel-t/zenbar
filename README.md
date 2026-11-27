@@ -17,13 +17,29 @@ It runs on its own and doesn't touch Windhawk or Rainmeter.
 
 | Bar (left to right) | |
 |---|---|
-| **Launcher button** | app launcher (also **Alt+Space**, which opens on the monitor under the mouse) |
+| **Launcher button** | the launcher (also **Ctrl+Space**, which opens on the monitor under the mouse), see below |
 | **Workspaces** | Windows virtual desktops: click to switch, scroll to cycle |
 | **Running apps** | the windows on *this* monitor. The focused app expands with its title. **Hover** for a live preview card that glides between icons. Click to focus or minimize, middle-click to close |
 | **Badges** | apps asking for attention (a Discord DM, a flashing window) pulse with a dot. Titles like "(3) Inbox" show the count |
 | **Clock** | dashboard: greeting clock, CPU/RAM/battery, calendar, now playing |
 | **Media chip** | current track, play/pause, progress. Click for the media popout |
 | **CPU / RAM**, **volume** (scroll to change it), **power** menu | |
+
+The launcher flies out of the middle of the bar. Empty, it shows a start page
+of your favourite apps and folders (`launcher_home` in the config). Typing
+searches apps, open windows, files, settings pages and does math. Prefixes
+switch what it searches:
+
+| Prefix | |
+|---|---|
+| `>` | caelum's own commands (popouts, power, media, themes, desktops, input languages) |
+| `:r` | reaction images from `reaction_dir`, as a gallery. Enter copies the image (as a file, so GIFs keep moving) |
+| `:c` | the Windows clipboard history (the one Win+V shows) |
+| `:j` | Japanese: romaji → hiragana / katakana, and a Jisho dictionary lookup |
+
+**Tab** (or Ctrl+K) opens more actions for the selected result: run as
+administrator, show in folder, open with, copy path or file, close a window,
+delete a clipboard entry.
 
 All motion runs on spring physics (`src/anim.rs`), so it can be interrupted
 mid-flight and keeps its velocity. Frame deltas are smoothed and never jump
@@ -48,8 +64,16 @@ If caelum is ever killed hard and the taskbar stays hidden, run:
 
 ### Autostart
 
-Press Win+R, type `shell:startup`, and put a shortcut to
-`target\release\caelum.exe` in that folder.
+A release build starts with Windows: the first time it runs, it adds itself to
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (pointing at whichever
+`caelum.exe` is running, updated if you move it). Turn it off or on again with
+**Start with Windows** in the Settings flyout; Task Manager's Startup tab works
+too. Debug builds (`cargo run`) never register themselves.
+
+Keep `caelum_hook.dll` next to `caelum.exe` (cargo builds both into the same
+folder). caelum hooks Explorer's taskbar thread with it, which forwards the
+badges of apps that started before caelum (Discord at logon, for example).
+Without the DLL, those badges show up only after the app restarts.
 
 ## Config
 
@@ -60,12 +84,19 @@ bar_height = 44.0
 radius = 18.0             # popout corner radius
 corner_radius = 40.0      # screen-edge curves (0 = off)
 hide_taskbar = true
-launcher_hotkey = "alt+space"
+launcher_hotkey = "ctrl+space"
 clock_24h = true
 hide_on_fullscreen = true # per monitor
 apps_per_monitor = true   # each bar lists only its monitor's windows
 previews = true
 preview_delay_ms = 350
+reaction_dir = '~\Pictures\Reaction Images'
+
+# the launcher's start page: apps by their Start menu name, or paths
+# ("Label | target" renames either)
+[[launcher_home]]
+title = "Games"
+items = ["League | League of Legends", "VALORANT", "Deadlock"]
 ```
 
 Colors are in `src/theme.rs`.

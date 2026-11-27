@@ -76,6 +76,7 @@ unsafe fn capture_loop() -> windows::core::Result<()> {
         let mut last_device_check = Instant::now();
         let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos()).collect();
         let edges = band_edges(rate);
+        let mut tempo = super::tempo::Tracker::new(rate);
         let debug = std::env::var_os("CAELUM_DEBUG").is_some();
         if debug {
             eprintln!("audio: device={device_id:?} channels={channels} bits={bits} rate={rate}");
@@ -113,6 +114,7 @@ unsafe fn capture_loop() -> windows::core::Result<()> {
                         }
                     }
                     ring[pos] = sum / used as f32;
+                    tempo.push(ring[pos]);
                     dbg_peak = dbg_peak.max(ring[pos].abs());
                     pos = (pos + 1) % N;
                 }
@@ -125,6 +127,16 @@ unsafe fn capture_loop() -> windows::core::Result<()> {
 
             // Loopback delivers nothing while nothing plays: let the bars fall.
             let idle = last_data.elapsed() > Duration::from_millis(250);
+            if idle {
+                // a pause or a gap between songs: start the tempo over
+                if !tempo.is_empty() {
+                    tempo.reset();
+                    super::tempo::publish(None);
+                }
+            } else {
+                tempo.update(Instant::now());
+                super::tempo::publish(tempo.published);
+            }
             let mut target = [0f32; BANDS];
             if !idle {
                 let db = spectrum(&ring, pos, &window, &edges);
@@ -143,7 +155,7 @@ unsafe fn capture_loop() -> windows::core::Result<()> {
             }
             *SPECTRUM.lock().unwrap() = smooth;
             if debug && dbg_t.elapsed() > Duration::from_secs(2) {
-                eprintln!("audio: frames={dbg_frames} peak={dbg_peak:.3} bands={:?}", &smooth[..6]);
+                eprintln!("audio: frames={dbg_frames} peak={dbg_peak:.3} bands={:?} bpm={:?}", &smooth[..6], tempo.published.map(|b| b.bpm));
                 dbg_t = Instant::now();
                 dbg_frames = 0;
                 dbg_peak = 0.0;

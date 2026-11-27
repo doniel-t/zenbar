@@ -3,7 +3,7 @@
 
 use super::{Springs, icon, mix, mixa};
 use crate::anim::{Clock, Spring, SpringCfg};
-use crate::state::{Popout, Shell};
+use crate::state::{Popout, Shell, TaskbarElement};
 use crate::sys::windows_list::WinInfo;
 use crate::sys::{Cmd, media::MediaCmd};
 use crate::theme::{self, icon as ic};
@@ -42,7 +42,7 @@ fn probe(anchors: &Anchors, key: impl Into<SharedString>) -> impl IntoElement {
 /// Paints the bar color into the four corners of an element so content that
 /// can't be clipped to rounded corners (cover-fit images) still looks rounded.
 fn corner_masks(r: f32) -> impl IntoElement {
-    let color = theme::ca(theme::SURFACE, theme::SURFACE_ALPHA);
+    let color = theme::ca(theme::BAR_SURFACE(), theme::SURFACE_ALPHA);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -80,9 +80,11 @@ pub struct Bar {
     clock: Clock,
     started: Instant,
     dock: Vec<dock::DockItem>,
-    dock_mouse: Option<(dock::Group, f32)>,
+    /// Mouse x over the dock row (window coordinates), while hovered.
+    dock_mouse: Option<f32>,
     dock_cursor: Spring,
-    dock_cursor_group: Option<dock::Group>,
+    /// The cursor spring is following the mouse (snapped on entering the row).
+    dock_cursor_live: bool,
     anchors: Anchors,
     hover: Springs<SharedString>,
     ws_width: Springs<usize>,
@@ -97,6 +99,10 @@ pub struct Bar {
     _subs: Vec<Subscription>,
     _tick: Task<()>,
     _viz: Task<()>,
+    /// 30 fps redraws: Retro waves (throttled per monitor) and attention blinking.
+    _retro: Task<()>,
+    /// Retro theme: the bar's current wave image.
+    wave_image: super::retro::SharedWaveImage,
     frames: (u32, u32),
     frames_at: Instant,
 }
@@ -109,6 +115,34 @@ impl Bar {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        // Continuous effects are redrawn at 30 fps, not at the display's rate:
+        // the Retro theme's dithered waves (like the site) and the blinking of
+        // apps that ask for attention.
+        // The waves only run at full rate on the monitor you're looking at
+        // (the one with the mouse, like the visualizer); the other bars step
+        // twice a second, and a bar hidden behind a fullscreen app not at all.
+        let retro = cx.spawn(async move |this, cx| {
+            let mut tick: u32 = 0;
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(33)).await;
+                tick = tick.wrapping_add(1);
+                let alive = this.update(cx, |bar, cx| {
+                    let waves = crate::theme::retro() && {
+                        let s = bar.shell.read(cx);
+                        let handle = s.monitors.get(bar.monitor).map(|m| m.info.handle);
+                        let hidden = handle.is_some() && s.fullscreen == handle && s.cfg.hide_on_fullscreen;
+                        let looked_at = handle == Some(crate::sys::shell::cursor_monitor());
+                        !hidden && (if looked_at { tick % 2 == 0 } else { tick % 15 == 0 })
+                    };
+                    if waves || bar.dock_attention() {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
                     break;
                 }
             }
@@ -150,7 +184,7 @@ impl Bar {
             dock: Vec::new(),
             dock_mouse: None,
             dock_cursor: Spring::new(0.0, dock::CURSOR_CFG),
-            dock_cursor_group: None,
+            dock_cursor_live: false,
             anchors: Rc::new(RefCell::new(HashMap::new())),
             hover: Springs::new(SpringCfg::QUICK),
             ws_width: Springs::new(SpringCfg::BOUNCY),
@@ -164,6 +198,8 @@ impl Bar {
             _subs: subs,
             _tick: tick,
             _viz: viz,
+            _retro: retro,
+            wave_image: Default::default(),
             frames: (0, 0),
             frames_at: Instant::now(),
         }
@@ -230,15 +266,37 @@ impl Bar {
 
     // ------------------------------------------------------------------ parts
 
+    /// Opens a new terminal (Windows Terminal with its default profile).
+    fn shell_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let h = self.hover.get(&"shell".into());
+        // the icon pack's terminal icon (the one the dock shows for Windows Terminal)
+        let pack_icon = crate::sys::iconpack::lookup("WindowsTerminal.exe", "Terminal");
+        let grayscale = self.shell.read(cx).cfg.icon_grayscale;
+        self.chip("shell")
+            .w(px(CHIP_H))
+            .justify_center()
+            .bg(theme::ca(theme::PRIMARY_CONT(), h * 0.9))
+            .cursor_pointer()
+            .on_hover(self.hoverable("shell", cx))
+            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\".into());
+                this.shell.read(cx).send(Cmd::Terminal(home));
+            }))
+            .child(match pack_icon {
+                Some(src) => img(src).size(px(24.)).grayscale(grayscale).into_any_element(),
+                None => icon(ic::COMMAND, 14.0, mix(theme::ON_SURFACE_VAR(), theme::PRIMARY(), h)).into_any_element(),
+            })
+    }
+
     fn launcher_button(&self, cx: &mut Context<Self>, open: bool) -> impl IntoElement + use<> {
         let h = self.hover.get(&"launcher".into());
         let t = if open { 1.0 } else { h };
         let gap = 2.5 + h * 1.5 + if open { 1.0 } else { 0.0 };
-        let dot = move |round: f32| div().size(px(6.)).rounded(px(round)).bg(mix(theme::PRIMARY, theme::ON_PRIMARY, t));
+        let dot = move |round: f32| div().size(px(6.)).rounded(px(round)).bg(mix(theme::PRIMARY(), theme::ON_PRIMARY(), t));
         self.chip("launcher")
             .w(px(CHIP_H))
             .justify_center()
-            .bg(mix(theme::PRIMARY_CONT, theme::PRIMARY, t * 0.9))
+            .bg(mix(theme::PRIMARY_CONT(), theme::PRIMARY(), t * 0.9))
             .cursor_pointer()
             .on_hover(self.hoverable("launcher", cx))
             .on_click(self.toggle(Popout::Launcher, "launcher", cx))
@@ -264,7 +322,7 @@ impl Bar {
         self.chip("workspaces")
             .gap(px(6.))
             .px(px(12.))
-            .bg(theme::c(theme::CONTAINER))
+            .bg(theme::c(theme::BAR_CONTAINER()))
             .on_scroll_wheel(cx.listener(move |this, ev: &ScrollWheelEvent, _w, cx| {
                 let dy = match ev.delta {
                     ScrollDelta::Lines(p) => p.y * 40.0,
@@ -288,7 +346,7 @@ impl Bar {
                     .h(px(8.0 + hv * 2.0))
                     .w(px(w))
                     .rounded(px(5.))
-                    .bg(mix(theme::OUTLINE, theme::PRIMARY, closeness.max(hv * 0.45)))
+                    .bg(mix(theme::OUTLINE(), theme::PRIMARY(), closeness.max(hv * 0.45)))
                     .cursor_pointer()
                     .on_hover(self.hoverable(&hk, cx))
                     .on_click(cx.listener(move |this, _ev: &ClickEvent, _w, cx| {
@@ -306,7 +364,7 @@ impl Bar {
         self.chip("clock")
             .gap(px(10.))
             .px(px(14.))
-            .bg(mixa(theme::CONTAINER, theme::PRIMARY_CONT, t, 1.0))
+            .bg(mixa(theme::BAR_CONTAINER(), theme::PRIMARY_CONT(), t, 1.0))
             .cursor_pointer()
             .on_hover(self.hoverable("clock", cx))
             .on_click(self.toggle(Popout::Dashboard, "clock", cx))
@@ -314,11 +372,11 @@ impl Bar {
                 div()
                     .text_size(px(15.))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(mix(theme::ON_SURFACE, theme::PRIMARY, t))
+                    .text_color(mix(theme::ON_SURFACE(), theme::PRIMARY(), t))
                     .child(time),
             )
-            .child(div().size(px(4.)).rounded(px(2.)).bg(theme::c(theme::TERTIARY)))
-            .child(div().text_size(px(12.5)).text_color(theme::c(theme::ON_SURFACE_VAR)).child(date))
+            .child(div().size(px(4.)).rounded(px(2.)).bg(theme::c(theme::TERTIARY())))
+            .child(div().text_size(px(12.5)).text_color(theme::c(theme::ON_SURFACE_VAR())).child(date))
     }
 
     /// Now-playing pill: album art as the background, live audio bars on top
@@ -331,13 +389,13 @@ impl Bar {
         let t = if open { 1.0 } else { hv };
         let playing = m.playing;
         let levels = audio::bands();
-        let cover = m.cover.clone();
+        let cover = m.cover.as_ref().map(|cover| cover.original.clone());
 
         Some(
             self.chip("media")
                 .w(px(MEDIA_PILL_W))
                 .overflow_hidden()
-                .bg(mix(theme::CONTAINER, theme::TERTIARY_CONT, t))
+                .bg(mix(theme::BAR_CONTAINER(), theme::TERTIARY_CONT(), t))
                 .cursor_pointer()
                 .on_hover(self.hoverable("media", cx))
                 .on_click(self.toggle(Popout::Media, "media", cx))
@@ -418,14 +476,14 @@ impl Bar {
                             .text_size(px(9.5))
                             .line_height(px(11.))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(theme::c(theme::DIM))
+                            .text_color(theme::c(theme::DIM()))
                             .child(label),
                     )
                     .child(
                         div()
                             .text_size(px(10.5))
                             .line_height(px(11.))
-                            .text_color(theme::c(theme::ON_SURFACE_VAR))
+                            .text_color(theme::c(theme::ON_SURFACE_VAR()))
                             .child(format!("{:.0}%", value * 100.0)),
                     ),
             )
@@ -434,7 +492,7 @@ impl Bar {
                     .w_full()
                     .h(px(4.))
                     .rounded(px(2.))
-                    .bg(theme::c(theme::CONTAINER_HIGHEST))
+                    .bg(theme::c(theme::CONTAINER_HIGHEST()))
                     .child(div().h_full().w(relative(value.clamp(0.02, 1.0))).rounded(px(2.)).bg(theme::c(color))),
             )
     }
@@ -450,23 +508,23 @@ impl Bar {
             .w(px(MEDIA_PILL_W))
             .gap(px(12.))
             .px(px(12.))
-            .bg(mix(theme::CONTAINER, theme::PRIMARY_CONT, t * 0.6))
-            .child(Self::meter("CPU", self.cpu.value, theme::PRIMARY))
-            .child(Self::meter("RAM", self.mem.value, theme::SECONDARY))
+            .bg(mix(theme::BAR_CONTAINER(), theme::PRIMARY_CONT(), t * 0.6))
+            .child(Self::meter("CPU", self.cpu.value, theme::PRIMARY()))
+            .child(Self::meter("RAM", self.mem.value, theme::SECONDARY()))
     }
 
     fn status(
         &self,
         cx: &mut Context<Self>,
         volume: Option<crate::sys::stats::Volume>,
-        battery: Option<crate::sys::stats::Battery>,
         net: crate::sys::network::Net,
         open: bool,
         net_open: bool,
-        tray_open: bool,
+        settings_open: bool,
+        hidden: &[TaskbarElement],
     ) -> impl IntoElement + use<> {
         let network = self.network_chip(cx, net, net_open);
-        let tray = self.tray_chip(cx, tray_open);
+        let settings = self.settings_chip(cx, settings_open);
         let vol = volume.unwrap_or_default();
         let level = self.vol.value;
         let vglyph = if vol.muted {
@@ -490,8 +548,8 @@ impl Bar {
             .h(px(CHIP_H))
             .px(px(5.))
             .rounded(px(11.))
-            .bg(theme::c(theme::CONTAINER))
-            .child(
+            .bg(theme::c(theme::BAR_CONTAINER()))
+            .when(!hidden.contains(&TaskbarElement::Volume), |d| d.child(
                 self.chip("vol")
                     .gap(px(6.))
                     .h(px(26.))
@@ -501,7 +559,7 @@ impl Bar {
                         this.shell.read(cx).send(Cmd::QuickMenu(crate::sys::menu::Quick::Sound));
                     }))
                     .rounded(px(8.))
-                    .bg(mixa(theme::CONTAINER, theme::PRIMARY_CONT, t, t))
+                    .bg(mixa(theme::BAR_CONTAINER(), theme::PRIMARY_CONT(), t, t))
                     .cursor_pointer()
                     .on_hover(self.hoverable("vol", cx))
                     .on_click(self.toggle(Popout::Volume, "vol", cx))
@@ -520,54 +578,16 @@ impl Bar {
                             cx.notify();
                         });
                     }))
-                    .child(icon(vglyph, 14.0, theme::c(if vol.muted { theme::DIM } else { theme::ON_SURFACE })))
+                    .child(icon(vglyph, 14.0, theme::c(if vol.muted { theme::DIM() } else { theme::ON_SURFACE() })))
                     .child(
                         div()
                             .text_size(px(12.))
-                            .text_color(theme::c(theme::ON_SURFACE_VAR))
+                            .text_color(theme::c(theme::ON_SURFACE_VAR()))
                             .child(format!("{:.0}", level * 100.0)),
                     ),
-            )
-            .child(network)
-            .child(tray)
-            .when_some(battery, |d, b| {
-                let color = if b.charging {
-                    theme::GREEN
-                } else if b.percent < 0.2 {
-                    theme::ERROR
-                } else {
-                    theme::ON_SURFACE
-                };
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .w(px(20.))
-                                        .h(px(11.))
-                                        .rounded(px(3.))
-                                        .border_1()
-                                        .border_color(theme::ca(color, 0.7))
-                                        .p(px(1.5))
-                                        .child(div().h_full().w(relative(b.percent.clamp(0.05, 1.0))).rounded(px(1.5)).bg(theme::c(color))),
-                                )
-                                .child(div().w(px(2.)).h(px(5.)).rounded_r(px(1.)).bg(theme::ca(color, 0.7))),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(theme::c(theme::ON_SURFACE_VAR))
-                                .child(format!("{:.0}%", b.percent * 100.0)),
-                        ),
-                )
-            })
+            ))
+            .when(!hidden.contains(&TaskbarElement::Network), |d| d.child(network))
+            .child(settings)
     }
 
     /// Wi-Fi bars / Ethernet glyph. Click opens the network panel.
@@ -576,9 +596,9 @@ impl Bar {
         let hv = self.hover.get(&"net".into());
         let t = if open { 1.0 } else { hv };
         let color = match net.kind {
-            NetKind::None => theme::DIM,
-            _ if !net.internet => theme::YELLOW,
-            _ => theme::ON_SURFACE,
+            NetKind::None => theme::DIM(),
+            _ if !net.internet => theme::YELLOW(),
+            _ => theme::ON_SURFACE(),
         };
         let glyph = match net.kind {
             NetKind::Ethernet => icon(ic::ETHERNET, 14.0, theme::c(color)).into_any_element(),
@@ -594,27 +614,26 @@ impl Bar {
                 this.shell.read(cx).send(Cmd::QuickMenu(crate::sys::menu::Quick::Network));
             }))
             .rounded(px(8.))
-            .bg(mixa(theme::CONTAINER, theme::PRIMARY_CONT, t, t))
+            .bg(mixa(theme::BAR_CONTAINER(), theme::PRIMARY_CONT(), t, t))
             .cursor_pointer()
             .on_hover(self.hoverable("net", cx))
             .on_click(self.toggle(Popout::Network, "net", cx))
             .child(glyph)
     }
 
-    /// Settings chip: opens the apps' tray icons.
-    fn tray_chip(&self, cx: &mut Context<Self>, open: bool) -> impl IntoElement + use<> {
-        let hv = self.hover.get(&"tray".into());
+    fn settings_chip(&self, cx: &mut Context<Self>, open: bool) -> impl IntoElement + use<> {
+        let hv = self.hover.get(&"settings".into());
         let t = if open { 1.0 } else { hv };
-        self.chip("tray")
+        self.chip("settings")
             .h(px(26.))
             .px(px(6.))
             .justify_center()
             .rounded(px(8.))
-            .bg(mixa(theme::CONTAINER, theme::PRIMARY_CONT, t, t))
+            .bg(mixa(theme::BAR_CONTAINER(), theme::PRIMARY_CONT(), t, t))
             .cursor_pointer()
-            .on_hover(self.hoverable("tray", cx))
-            .on_click(self.toggle(Popout::Tray, "tray", cx))
-            .child(icon(ic::SETTINGS, 14.0, theme::c(theme::ON_SURFACE)))
+            .on_hover(self.hoverable("settings", cx))
+            .on_click(self.toggle(Popout::Settings, "settings", cx))
+            .child(icon(ic::SETTINGS, 14.0, theme::c(theme::ON_SURFACE())))
     }
 
     fn power_button(&self, cx: &mut Context<Self>, open: bool) -> impl IntoElement + use<> {
@@ -623,11 +642,11 @@ impl Bar {
         self.chip("power")
             .w(px(CHIP_H))
             .justify_center()
-            .bg(mix(theme::CONTAINER, theme::ERROR_CONT, t))
+            .bg(mix(theme::BAR_CONTAINER(), theme::ERROR_CONT(), t))
             .cursor_pointer()
             .on_hover(self.hoverable("power", cx))
             .on_click(self.toggle(Popout::Power, "power", cx))
-            .child(icon(ic::POWER, 14.0, mix(theme::ON_SURFACE_VAR, theme::ERROR, t)))
+            .child(icon(ic::POWER, 14.0, mix(theme::ON_SURFACE_VAR(), theme::ERROR(), t)))
     }
 }
 
@@ -653,20 +672,25 @@ impl Render for Bar {
         self.mem.set(shell.stats.mem);
         self.vol.set(shell.volume.map(|v| v.level).unwrap_or(0.0));
         self.glass.set(if shell.is_translucent(self.monitor) { 1.0 } else { 0.0 });
+        let hidden = shell.hidden_taskbar_elements(self.monitor).to_vec();
+        let enabled = |element| !hidden.contains(&element);
         let media_data = shell.media.clone();
         let volume = shell.volume;
-        let battery = shell.stats.battery;
 
         self.sync_dock(&windows, active, &flashing, cx);
-        let attention = self.dock_attention();
+        let attention = enabled(TaskbarElement::Dock) && self.dock_attention();
 
+        let shell_btn = self.shell_button(cx);
         let launcher = self.launcher_button(cx, popout == Some(Popout::Launcher));
         let ws = self.workspaces(cx, desktops.count, desktops.current);
-        let apps = self.dock_view(cx);
+        let apps = self.dock_view(window.scale_factor(), cx);
         let clock = self.clock(cx, cfg.clock_24h, popout == Some(Popout::Dashboard));
         let media = self.media_chip(cx, media_data, popout == Some(Popout::Media));
         let net = shell_e.read(cx).network.clone();
-        let status = self.status(cx, volume, battery, net, popout == Some(Popout::Volume), popout == Some(Popout::Network), popout == Some(Popout::Tray));
+        let status = self.status(
+            cx, volume, net, popout == Some(Popout::Volume), popout == Some(Popout::Network),
+            popout == Some(Popout::Settings), &hidden,
+        );
         let stats = self.stats(cx, popout == Some(Popout::Performance));
         let power = self.power_button(cx, popout == Some(Popout::Power));
 
@@ -685,7 +709,8 @@ impl Render for Bar {
                 self.frames_at = Instant::now();
             }
         }
-        if moving || attention {
+        // (attention blinking is redrawn by the 30 fps timer in `new`)
+        if moving {
             window.request_animation_frame();
         }
 
@@ -696,10 +721,22 @@ impl Render for Bar {
         let cw = cfg.corner_width.max(0.0);
         let ch = if cw > 0.0 { cfg.corner_height.max(0.0) } else { 0.0 };
         let taper = cfg.corner_taper;
-        // Translucent screens: the bar and its curves fade to glass, the pills
-        // keep their own solid backgrounds.
+        // Fade the bar and its edge curves out completely on translucent screens.
         let glass = self.glass.value.clamp(0.0, 1.0);
-        let surface = theme::ca(theme::SURFACE, theme::SURFACE_ALPHA + (0.30 - theme::SURFACE_ALPHA) * glass);
+        let surface = theme::ca(theme::BAR_SURFACE(), theme::SURFACE_ALPHA * (1.0 - glass));
+        // Retro: the popouts' dithered waves run through the bar too
+        // (not on translucent screens).
+        // The bar's top edge is the field's origin (see `retro::screen_dither`).
+        let bar_dither = (theme::retro() && glass < 0.99).then(|| {
+            let w = f32::from(window.viewport_size().width);
+            super::retro::screen_dither(
+                super::retro::Screen::of(self.shell.read(cx), self.monitor),
+                (0.0, 0.0),
+                super::retro::Shape { w, h: cfg.bar_height, surface_h: cfg.bar_height, r_tl: 0.0, r_tr: 0.0 },
+                theme::ca(theme::PRIMARY(), 0.06 * (1.0 - glass)),
+                self.wave_image.clone(),
+            )
+        });
         let monitor = self.monitor;
         let menu_shell = self.shell.clone();
 
@@ -708,18 +745,17 @@ impl Render for Bar {
             .size_full()
             .relative()
             .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                let s = menu_shell.read(cx);
-                s.send(Cmd::TaskbarMenu { monitor, translucent: s.is_translucent(monitor) });
+                menu_shell.read(cx).show_taskbar_menu(monitor);
             })
-            .font_family(theme::FONT)
-            .text_color(theme::c(theme::ON_SURFACE))
+            .font_family(theme::font())
+            .text_color(theme::c(theme::ON_SURFACE()))
             .child(
                 // Curves where the bar meets the screen edges: they climb steeply up
                 // the sides and wrap the corners of the windows above the bar.
                 canvas(
                     |_, _, _| {},
                     move |bounds, _, window, _| {
-                        if cw < 0.5 || ch < 0.5 {
+                        if surface.a == 0.0 || cw < 0.5 || ch < 0.5 {
                             return;
                         }
                         let w = f32::from(bounds.size.width);
@@ -754,6 +790,7 @@ impl Render for Bar {
                     .h(px(cfg.bar_height))
                     .bg(surface)
                     .overflow_hidden()
+                    .children(bar_dither)
                     .child(
                         div()
                             .relative()
@@ -770,12 +807,23 @@ impl Render for Bar {
                                     .items_center()
                                     .gap(px(6.))
                                     .overflow_hidden()
-                                    .child(launcher)
-                                    .child(ws)
-                                    .child(div().w(px(1.)).h(px(18.)).mx(px(2.)).bg(theme::ca(theme::OUTLINE, 0.8)))
-                                    .child(apps),
+                                    // the shell button sits apart, with some room before the rest
+                                    // set apart by a separator like the one between pinned and open apps
+                                    .when(enabled(TaskbarElement::Shell), |d| {
+                                        d.child(shell_btn).child(div().flex_none().w(px(1.)).h(px(18.)).bg(theme::ca(theme::OUTLINE(), 0.8)))
+                                    })
+                                    .when(enabled(TaskbarElement::Launcher), |d| d.child(launcher))
+                                    .when(enabled(TaskbarElement::Workspaces), |d| d.child(ws))
+                                    .when(
+                                        enabled(TaskbarElement::Dock)
+                                            && (enabled(TaskbarElement::Launcher) || enabled(TaskbarElement::Workspaces)),
+                                        |d| d.child(div().w(px(1.)).h(px(18.)).mx(px(2.)).bg(theme::ca(theme::OUTLINE(), 0.8))),
+                                    )
+                                    .when(enabled(TaskbarElement::Dock), |d| d.child(apps)),
                             )
-                            .child(div().flex().flex_none().items_center().child(clock))
+                            .when(enabled(TaskbarElement::Clock), |d| {
+                                d.child(div().flex().flex_none().items_center().child(clock))
+                            })
                             .child(
                                 div()
                                     .flex()
@@ -783,8 +831,8 @@ impl Render for Bar {
                                     .items_center()
                                     .justify_end()
                                     .gap(px(6.))
-                                    .children(media)
-                                    .child(stats)
+                                    .when(enabled(TaskbarElement::Media), |d| d.children(media))
+                                    .when(enabled(TaskbarElement::Performance), |d| d.child(stats))
                                     .child(status)
                                     .child(power),
                             ),

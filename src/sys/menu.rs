@@ -19,8 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const ID_TASKMGR: u32 = 1;
 const ID_SETTINGS: u32 = 2;
-const ID_TRANSLUCENT: u32 = 3;
 const ID_QUIT: u32 = 4;
+const ID_WINDOWS_SETTINGS: u32 = 5;
 const ID_CLOSE: u32 = 13;
 const ID_CLOSE_ALL: u32 = 14;
 const ID_PLAYPAUSE: u32 = 20;
@@ -46,7 +46,6 @@ pub mod glyph {
     pub const MORE: &str = "\u{E712}";
     pub const SETTINGS: &str = "\u{E713}";
     pub const TASKMGR: &str = "\u{E9D9}";
-    pub const PERSONALIZE: &str = "\u{E771}";
     pub const POWER: &str = "\u{E7E8}";
     pub const CLOSE: &str = "\u{E8BB}";
     pub const VOLUME: &str = "\u{E767}";
@@ -83,7 +82,7 @@ pub enum MenuKind {
     /// The music pill: transport controls.
     Media { playing: bool },
     Quick(Quick),
-    Taskbar { monitor: usize, translucent: bool },
+    Taskbar { monitor: usize },
     /// An app icon: its windows, its pinned shortcut (if pinned), its exe,
     /// its display name and the exe stems that identify it.
     App { windows: Vec<Hwnd>, lnk: Option<String>, exe: Option<String>, name: String, stems: Vec<String> },
@@ -107,6 +106,7 @@ pub struct MenuItem {
 #[derive(Clone)]
 pub struct MenuData {
     pub token: u64,
+    pub monitor: Option<usize>,
     pub items: Vec<MenuItem>,
     /// Real icons (jump list entries, the app itself), parallel to `items`.
     pub images: Vec<Option<Arc<RenderImage>>>,
@@ -190,11 +190,10 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
                     ));
                 }
             }
-            MenuKind::Taskbar { translucent, .. } => {
+            MenuKind::Taskbar { .. } => {
                 items.push((item(ID_TASKMGR, glyph::TASKMGR, "Task Manager", true, false), None));
-                items.push((item(ID_SETTINGS, glyph::SETTINGS, "Taskbar settings", true, false), None));
-                items.push((sep(), None));
-                items.push((item(ID_TRANSLUCENT, glyph::PERSONALIZE, "Translucent bar on this screen", true, *translucent), None));
+                items.push((item(ID_SETTINGS, glyph::SETTINGS, "Caelum settings", true, false), None));
+                items.push((item(ID_WINDOWS_SETTINGS, glyph::SETTINGS, "Windows taskbar settings", true, false), None));
                 items.push((sep(), None));
                 items.push((item(ID_QUIT, glyph::POWER, "Quit caelum", true, false), None));
             }
@@ -249,7 +248,11 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let (items, images): (Vec<MenuItem>, Vec<Option<Arc<RenderImage>>>) = items.into_iter().unzip();
-        let _ = updates.send(Update::Menu(MenuData { token, items, images, x: pt.x, y: pt.y }));
+        let monitor = match &kind {
+            MenuKind::Taskbar { monitor, .. } => Some(*monitor),
+            _ => None,
+        };
+        let _ = updates.send(Update::Menu(MenuData { token, monitor, items, images, x: pt.x, y: pt.y }));
         let choice = rx.recv_timeout(Duration::from_secs(120)).ok().flatten();
         pick(token, None); // make sure the entry is gone
 
@@ -270,10 +273,10 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
             }
             (MenuKind::Taskbar { monitor, .. }, Some(c)) => match c {
                 ID_TASKMGR => super::pinned::launch("taskmgr.exe"),
-                ID_SETTINGS => super::pinned::launch("ms-settings:taskbar"),
-                ID_TRANSLUCENT => {
-                    let _ = updates.send(Update::ToggleTranslucent(*monitor));
+                ID_SETTINGS => {
+                    let _ = updates.send(Update::OpenTaskbarSettings(*monitor));
                 }
+                ID_WINDOWS_SETTINGS => super::pinned::launch("ms-settings:taskbar"),
                 ID_QUIT => {
                     let _ = updates.send(Update::Quit);
                 }

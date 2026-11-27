@@ -1,7 +1,8 @@
 //! Now-playing info from the system media transport controls (Spotify,
 //! browsers, media players… anything that shows up in the Windows media flyout).
 
-use gpui::{Image, ImageFormat};
+use gpui::RenderImage;
+use image::{Frame, ImageFormat};
 use std::sync::Arc;
 use std::time::Instant;
 use windows::Media::Control::{
@@ -10,6 +11,11 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 use windows::Storage::Streams::DataReader;
+
+pub struct MediaCover {
+    pub original: Arc<RenderImage>,
+    pub square: Arc<RenderImage>,
+}
 
 #[derive(Clone)]
 pub struct Media {
@@ -20,7 +26,7 @@ pub struct Media {
     pub position: f32,
     pub duration: f32,
     pub sampled_at: Instant,
-    pub cover: Option<Arc<Image>>,
+    pub cover: Option<Arc<MediaCover>>,
     pub source: String,
 }
 
@@ -46,7 +52,7 @@ pub enum MediaCmd {
 pub struct MediaWatcher {
     manager: Option<Manager>,
     last_key: String,
-    last_cover: Option<Arc<Image>>,
+    last_cover: Option<Arc<MediaCover>>,
 }
 
 fn ticks_to_secs(t: i64) -> f32 {
@@ -132,7 +138,7 @@ fn windows_now_ticks() -> i64 {
     (((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64) as i64
 }
 
-fn read_thumbnail(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<Arc<Image>> {
+fn read_thumbnail(r: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<Arc<MediaCover>> {
     let stream = r.OpenReadAsync().ok()?.get().ok()?;
     let size = stream.Size().ok()? as u32;
     if size == 0 || size > 32 * 1024 * 1024 {
@@ -147,11 +153,35 @@ fn read_thumbnail(r: &windows::Storage::Streams::IRandomAccessStreamReference) -
     } else if buf.starts_with(&[0xFF, 0xD8]) {
         ImageFormat::Jpeg
     } else if buf.starts_with(b"RIFF") {
-        ImageFormat::Webp
+        ImageFormat::WebP
     } else if buf.starts_with(b"BM") {
         ImageFormat::Bmp
     } else {
         return None;
     };
-    Some(Arc::new(Image::from_bytes(format, buf)))
+    let mut pixels = image::load_from_memory_with_format(&buf, format).ok()?.into_rgba8();
+    // GPUI stores straight-alpha BGRA pixels.
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+
+    let (width, height) = pixels.dimensions();
+    let square = if width == height {
+        None
+    } else {
+        // Crop before layout so the circular mask covers the actual image bounds.
+        let side = width.min(height);
+        let crop = image::imageops::crop_imm(
+            &pixels,
+            (width - side) / 2,
+            (height - side) / 2,
+            side,
+            side,
+        )
+        .to_image();
+        Some(Arc::new(RenderImage::new(smallvec::smallvec![Frame::new(crop)])))
+    };
+    let original = Arc::new(RenderImage::new(smallvec::smallvec![Frame::new(pixels)]));
+    let square = square.unwrap_or_else(|| original.clone());
+    Some(Arc::new(MediaCover { original, square }))
 }
