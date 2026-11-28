@@ -24,7 +24,7 @@ pub enum Theme {
     Default,
     Midnight,
     Rose,
-    /// Midnight's colors plus the portfolio's dithered waves and block reveal.
+    /// Midnight's colors plus the portfolio's dithered waves and block reveal. 
     Retro,
 }
 

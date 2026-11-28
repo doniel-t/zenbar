@@ -140,8 +140,6 @@ pub struct Shell {
     pub wifi: Option<Vec<sys::netstats::WifiNet>>,
     /// The open right-click menu, if any.
     pub menu: Option<sys::menu::MenuData>,
-    /// A tray icon's own menu, shown inside the Settings popout.
-    pub tray_menu: Option<sys::traymenu::TrayMenu>,
     /// Apps' taskbar overlay badges: original image + description, per window.
     pub overlays: std::collections::HashMap<Hwnd, Overlay>,
     /// Apps' notification-area icons.
@@ -221,7 +219,6 @@ impl Shell {
             throughput: std::collections::VecDeque::with_capacity(61),
             wifi: None,
             menu: None,
-            tray_menu: None,
             overlays: std::collections::HashMap::new(),
             tray: Vec::new(),
             keyboard: Default::default(),
@@ -331,16 +328,6 @@ impl Shell {
                 self.clip_gen += 1;
             }
             Update::Jisho(q, words) => self.jisho = (q, words),
-            Update::TrayMenu(m) => {
-                // only while the tray (in Settings) is still open
-                if self.popout != Some(Popout::Settings) {
-                    self.send(Cmd::TrayMenuPick(m.token, None));
-                    return;
-                }
-                if let Some(old) = self.tray_menu.replace(m) {
-                    self.send(Cmd::TrayMenuPick(old.token, None));
-                }
-            }
             Update::Translation(q, t) => self.translation = (q, Some(t)),
             Update::Fullscreen(f) => self.fullscreen = f,
             Update::Flashing(f) => {
@@ -478,7 +465,6 @@ impl Shell {
 
     pub fn close_popout(&mut self, cx: &mut Context<Self>) {
         self.cancel_menu();
-        self.tray_menu_pick(None, cx);
         if self.popout.is_some() {
             if self.popout == Some(Popout::Network) {
                 self.send(Cmd::WifiPanel(false));
@@ -486,17 +472,6 @@ impl Shell {
             self.popout = None;
             cx.notify();
         }
-    }
-
-    /// Answer the open tray menu: an entry (then Settings closes, like a left
-    /// click on a tray icon) or None to just dismiss it.
-    pub fn tray_menu_pick(&mut self, id: Option<u32>, cx: &mut Context<Self>) {
-        let Some(m) = self.tray_menu.take() else { return };
-        self.send(Cmd::TrayMenuPick(m.token, id));
-        if id.is_some() {
-            self.close_popout(cx);
-        }
-        cx.notify();
     }
 
     /// Position of a dock key in the user's order (unknown keys go last).

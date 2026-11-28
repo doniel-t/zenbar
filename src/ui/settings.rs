@@ -359,15 +359,9 @@ impl Overlay {
         let themes = enter(self.theme_card(cx).h(px(l.theme)), self.spawn(2.0), Dir::Right, CARD_DIST);
         let keyboard = enter(self.keyboard_card(cx).h(px(l.keyboard)), self.spawn(4.0), Dir::Right, CARD_DIST);
         let mood = enter(self.mood_card(cx).h(px(l.mood)), self.spawn(5.5), Dir::Bottom, CARD_DIST);
-        let tray_menu = self.tray_menu_panel(cx);
         div()
             .id("taskbar-settings")
             .size_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _w, cx| this.shell.update(cx, |s, cx| s.tray_menu_pick(None, cx))),
-            )
-            .children(tray_menu)
             .overflow_hidden()
             .p(px(OUTER_PAD))
             .flex()
@@ -565,31 +559,7 @@ impl Overlay {
 
     // -------------------------------------------------------------------- tray
 
-    /// A tray icon's own menu, floating where it was right-clicked.
-    fn tray_menu_panel(&mut self, cx: &mut Context<Self>) -> Option<Deferred> {
-        let m = self.shell.read(cx).tray_menu.clone()?;
-        let (w, h) = super::menu::menu_size(&m.items);
-        let rows = self.menu_rows(m.items, Vec::new(), "tray-menu", |this, id, cx| this.shell.update(cx, |s, cx| s.tray_menu_pick(Some(id), cx)), cx);
-        let panel = div()
-            .id("tray-menu")
-            .w(px(w))
-            .h(px(h.min(440.)))
-            .overflow_y_scroll()
-            .p(px(6.))
-            .flex()
-            .flex_col()
-            .rounded(px(theme::rad(14.)))
-            .bg(theme::c(theme::CONTAINER()))
-            .map(super::border_1)
-            .border_color(theme::ca(theme::OUTLINE(), 0.6))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .children(rows);
-        Some(deferred(anchored().position(self.tray_menu_at).snap_to_window_with_margin(px(8.)).child(panel)).with_priority(1))
-    }
-
-    /// Apps' tray icons. Left click = the app's tray click, right click = its
-    /// own menu, drawn by caelum (`tray_menu_panel`).
+    /// Apps' tray icons. Left click = the app's tray click, right click = its own menu.
     fn tray_card(&mut self, cx: &mut Context<Self>) -> Div {
         let icons: Vec<crate::sys::tray::TrayIcon> = self.shell.read(cx).tray.iter().filter(|i| !i.hidden).cloned().collect();
         // header: the hovered icon's tooltip
@@ -621,10 +591,8 @@ impl Overlay {
                         this.shell.read(cx).send(crate::sys::Cmd::TrayClick { id: id_l.clone(), right: false });
                         this.close(cx);
                     }))
-                    .on_mouse_up(MouseButton::Right, cx.listener(move |this, ev: &MouseUpEvent, _w, cx| {
+                    .on_mouse_up(MouseButton::Right, cx.listener(move |this, _: &MouseUpEvent, _w, cx| {
                         cx.stop_propagation();
-                        // the app's menu is shown here, in caelum's style
-                        this.tray_menu_at = ev.position;
                         this.shell.read(cx).send(crate::sys::Cmd::TrayClick { id: id_r.clone(), right: true });
                     }))
                     .child(match i.icon {

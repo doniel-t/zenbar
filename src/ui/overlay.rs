@@ -109,9 +109,6 @@ pub struct Overlay {
     /// Last query sent to the file search (so each is asked once).
     pub(crate) files_asked: String,
 
-    /// Where a tray icon was right-clicked (its menu opens there).
-    pub(crate) tray_menu_at: Point<Pixels>,
-
     // power
     pub(crate) armed: Option<crate::sys::power::PowerAction>,
 
@@ -204,7 +201,6 @@ impl Overlay {
             launcher_epoch: 0,
             usage: crate::sys::apps::Usage::load(),
             files_asked: String::new(),
-            tray_menu_at: point(px(0.), px(0.)),
             armed: None,
             month_offset: 0,
             vol_drag: Spring::new(0.0, SpringCfg::SMOOTH),
@@ -329,11 +325,6 @@ impl Overlay {
         if ev.keystroke.key == "escape" {
             cx.stop_propagation();
             if self.shown == Some(Popout::Launcher) && self.launcher_escape(cx) {
-                return;
-            }
-            // Esc closes an open tray menu first, Settings stays
-            if self.shell.read(cx).tray_menu.is_some() {
-                self.shell.update(cx, |s, cx| s.tray_menu_pick(None, cx));
                 return;
             }
             self.close(cx);

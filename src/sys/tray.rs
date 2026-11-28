@@ -454,26 +454,20 @@ pub fn release() {
 }
 
 /// Forwards a click on an icon in our popout to its app (as if it was
-/// clicked in the notification area). Returns the app's process id.
-///
-/// A left click lets the app come to the front (it usually opens a window).
-/// A right click doesn't: the app's menu then opens without taking the
-/// keyboard, so caelum can show it in its own style (see `traymenu`).
-pub fn click(id: &str, right: bool) -> Option<u32> {
-    let i = ICONS.lock().unwrap().iter().find(|i| i.id == id).cloned()?;
+/// clicked in the notification area). Right click opens the app's own menu.
+pub fn click(id: &str, right: bool) {
+    let Some(i) = ICONS.lock().unwrap().iter().find(|i| i.id == id).cloned() else { return };
     if i.callback == 0 {
-        return None;
+        return;
     }
-    let mut pid = 0u32;
     unsafe {
         let mut pt = POINT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
         *LAST_CLICK.lock().unwrap() = (pt.x, pt.y);
+        // the app needs foreground rights to show its menu / window
+        let mut pid = 0u32;
         GetWindowThreadProcessId(HWND(i.hwnd as *mut _), Some(&mut pid));
-        if !right {
-            // the app needs foreground rights to show its window
-            let _ = AllowSetForegroundWindow(pid);
-        }
+        let _ = AllowSetForegroundWindow(pid);
         let v4 = i.version >= 4;
         let post = |event: u32| {
             let (wp, lp) = if v4 {
@@ -500,5 +494,4 @@ pub fn click(id: &str, right: bool) -> Option<u32> {
     if debug() {
         eprintln!("tray: click {} right={right} v{}", i.id, i.version);
     }
-    Some(pid)
 }

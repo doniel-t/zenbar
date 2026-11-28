@@ -30,7 +30,6 @@ pub mod stats;
 pub mod taskband;
 pub mod tempo;
 pub mod tray;
-pub mod traymenu;
 pub mod thumb;
 pub mod windows_list;
 
@@ -57,8 +56,6 @@ pub enum Update {
     ClipHistory(Result<Vec<extras::ClipEntry>, String>),
     /// Dictionary entries for a query.
     Jisho(String, Vec<extras::Word>),
-    /// A tray icon's own menu, read so caelum can show it (see `traymenu`).
-    TrayMenu(traymenu::TrayMenu),
     /// DeepL's translation of a query (or why there isn't one).
     Translation(String, Result<extras::Translation, String>),
     /// Launcher hotkey, with the monitor under the cursor.
@@ -149,8 +146,6 @@ pub enum Cmd {
     Raise(Hwnd),
     /// Click on a tray icon in the popout (right = the app's menu).
     TrayClick { id: String, right: bool },
-    /// Answer for a tray icon's menu: the entry picked, or None.
-    TrayMenuPick(u64, Option<u32>),
     /// Blur what's behind a window (true) or leave it fully transparent.
     Accent(Hwnd, bool),
     /// Switch the input language (an HKL from `Update::Keyboard`).
@@ -490,11 +485,7 @@ fn run(
                         region.push((Instant::now() + Duration::from_millis(950), (hwnd, w, cw, ch, taper, bar)));
                     }
                     Cmd::Raise(h) => shell::raise(h),
-                    Cmd::TrayClick { id, right: false } => {
-                        tray::click(&id, false);
-                    }
-                    Cmd::TrayClick { id, right: true } => traymenu::open(id, updates.clone()),
-                    Cmd::TrayMenuPick(token, pick) => traymenu::pick(token, pick),
+                    Cmd::TrayClick { id, right } => tray::click(&id, right),
                     Cmd::Accent(h, blur) => shell::set_accent(h, blur),
                     Cmd::SetKeyboardLayout(hkl) => {
                         if keyboard::is_japanese(hkl) && !keyboard::is_japanese(keyboard::current()) {

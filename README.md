@@ -17,7 +17,7 @@ It runs on its own and doesn't touch Windhawk or Rainmeter.
 
 | Bar (left to right) | |
 |---|---|
-| **Launcher button** | the launcher (also **Ctrl+Space**, which opens on the monitor under the mouse), see below |
+| **Launcher button** | the launcher (also **Win+Space**, which opens on the monitor under the mouse), see below |
 | **Workspaces** | Windows virtual desktops: click to switch, scroll to cycle |
 | **Running apps** | the windows on *this* monitor. The focused app expands with its title. **Hover** for a live preview card that glides between icons. Click to focus or minimize, middle-click to close |
 | **Badges** | apps asking for attention (a Discord DM, a flashing window) pulse with a dot. Titles like "(3) Inbox" show the count |
@@ -84,7 +84,7 @@ bar_height = 44.0
 radius = 18.0             # popout corner radius
 corner_radius = 40.0      # screen-edge curves (0 = off)
 hide_taskbar = true
-launcher_hotkey = "ctrl+space"
+launcher_hotkey = "win+space"
 clock_24h = true
 hide_on_fullscreen = true # per monitor
 apps_per_monitor = true   # each bar lists only its monitor's windows

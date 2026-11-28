@@ -100,7 +100,7 @@ impl Default for Config {
             corner_height: 120.0,
             corner_taper: 0.35,
             hide_taskbar: true,
-            launcher_hotkey: "ctrl+space".into(),
+            launcher_hotkey: "win+space".into(),
             clock_24h: true,
             hide_on_fullscreen: true,
             apps_per_monitor: true,
