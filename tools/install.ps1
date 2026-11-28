@@ -21,6 +21,13 @@
   icons: the script asks, or -IconPack / -NoIconPack decide (ZENBAR_ICONPACK=1
   or 0 for the irm | iex way). It goes to %USERPROFILE%\.config\zenbar\icons.
 
+  Windows Defender sometimes mistakes zenbar for malware (it hooks the keyboard
+  and Explorer and starts with Windows) and deletes it. The script can add a
+  Defender exclusion for the install folder: it asks (default no), or
+  -DefenderExclusion / -NoDefenderExclusion decide (ZENBAR_DEFENDER_EXCLUSION=1
+  or 0). Adding it needs admin rights, so Windows asks for them. Uninstalling
+  removes an exclusion the script added.
+
   Uninstalling keeps your settings (%USERPROFILE%\.config\zenbar).
   ZENBAR_REPO (owner/name) picks another GitHub repository to download from.
 #>
@@ -29,6 +36,8 @@ param(
     [switch]$Uninstall,
     [switch]$IconPack,
     [switch]$NoIconPack,
+    [switch]$DefenderExclusion,
+    [switch]$NoDefenderExclusion,
     [string]$Repo = $(if ($env:ZENBAR_REPO) { $env:ZENBAR_REPO } else { 'doniel-t/zenbar' })
 )
 $ErrorActionPreference = 'Stop'
@@ -44,6 +53,8 @@ $Files = 'zenbar.exe', 'zenbar_hook.dll'
 $ReleaseZip = 'zenbar-windows-x64.zip'
 # where zenbar looks for icon themes (see src/sys/iconpack.rs)
 $IconsDir = Join-Path $env:USERPROFILE '.config\zenbar\icons'
+# present when this script added the Defender exclusion (so uninstall removes it)
+$ExclusionMarker = Join-Path $InstallDir 'defender-exclusion'
 
 # Stops a running zenbar and gives the taskbar back (a killed zenbar can't do that itself).
 function Stop-Zenbar {
@@ -100,9 +111,10 @@ function Get-Source {
         }
     }
 
-    # nothing local (irm | iex): download the latest release
+    # nothing local (irm | iex): download the latest release, into the
+    # install folder (a Defender exclusion for it covers the download too)
     $url = "https://github.com/$Repo/releases/latest/download/$ReleaseZip"
-    $temp = Join-Path ([IO.Path]::GetTempPath()) "zenbar-install-$(Get-Random)"
+    $temp = Join-Path $InstallDir "download-$(Get-Random)"
     New-Item -ItemType Directory -Force $temp | Out-Null
     Write-Host "Downloading $url ..."
     $ProgressPreference = 'SilentlyContinue' # much faster downloads in Windows PowerShell
@@ -110,6 +122,65 @@ function Get-Source {
     Expand-Archive (Join-Path $temp $ReleaseZip) $temp -Force
     if (-not (Test-Files $temp)) { throw "the download doesn't contain $($Files -join ' and ')" }
     return $temp
+}
+
+# Whether to add a Windows Defender exclusion for the install folder: the
+# switches or ZENBAR_DEFENDER_EXCLUSION decide; otherwise ask (default no),
+# unless an earlier install already added it or nobody can answer.
+function Test-WantDefenderExclusion {
+    if ($NoDefenderExclusion -or $env:ZENBAR_DEFENDER_EXCLUSION -eq '0') { return $false }
+    if ($DefenderExclusion -or $env:ZENBAR_DEFENDER_EXCLUSION -eq '1') { return $true }
+    if (Test-Path $ExclusionMarker) { return $false }
+    Write-Host ''
+    Write-Host 'Windows Defender sometimes mistakes zenbar for malware (it hooks the keyboard and Explorer'
+    Write-Host 'and starts with Windows) and deletes it. An exclusion for the zenbar folder prevents that,'
+    Write-Host 'but Defender then no longer scans that folder.'
+    try {
+        $answer = Read-Host "Add a Defender exclusion for $InstallDir? Windows will ask for admin rights. [y/N]"
+    } catch {
+        return $false # a non-interactive session
+    }
+    return $answer -match '^\s*y'
+}
+
+# Runs one Windows Defender command with admin rights (Windows asks for them).
+# True when it worked; false when it failed or admin rights were refused.
+function Invoke-DefenderCommand([string]$Command) {
+    # encoded, so paths with spaces or quotes survive the command line
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+    try {
+        $process = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden `
+            -ArgumentList '-NoProfile', '-EncodedCommand', $encoded
+        return $process.ExitCode -eq 0
+    } catch {
+        return $false # the admin prompt was cancelled
+    }
+}
+
+# The PowerShell text for a path, quoted.
+function Format-Literal([string]$Text) {
+    "'" + $Text.Replace("'", "''") + "'"
+}
+
+function Add-DefenderExclusion {
+    Write-Host 'Adding the Defender exclusion (confirm the admin prompt)...'
+    $command = "Add-MpPreference -ExclusionPath $(Format-Literal $InstallDir); exit [int](-not `$?)"
+    if (Invoke-DefenderCommand $command) {
+        New-Item -ItemType Directory -Force $InstallDir | Out-Null
+        Set-Content $ExclusionMarker $InstallDir
+        Write-Host "Defender no longer scans $InstallDir."
+    } else {
+        Write-Warning "The Defender exclusion wasn't added (admin rights refused, or Defender isn't the active antivirus). See the README's 'Windows Defender' section to add it by hand."
+    }
+}
+
+function Remove-DefenderExclusion {
+    if (-not (Test-Path $ExclusionMarker)) { return }
+    Write-Host 'Removing the Defender exclusion this installer added (confirm the admin prompt)...'
+    $command = "Remove-MpPreference -ExclusionPath $(Format-Literal $InstallDir); exit [int](-not `$?)"
+    if (-not (Invoke-DefenderCommand $command)) {
+        Write-Warning "The Defender exclusion for $InstallDir is still there; remove it in Windows Security > Virus & threat protection > Manage settings > Exclusions."
+    }
 }
 
 # Whether to download the Papirus icon theme: the switches or ZENBAR_ICONPACK
@@ -163,6 +234,7 @@ function Install-IconPack([string]$Target) {
 
 if ($Uninstall) {
     Stop-Zenbar
+    Remove-DefenderExclusion
     Remove-Item $Shortcut -ErrorAction SilentlyContinue
     Remove-ItemProperty $RunKey -Name zenbar -ErrorAction SilentlyContinue
     Remove-ItemProperty $ApprovedKey -Name zenbar -ErrorAction SilentlyContinue
@@ -176,6 +248,12 @@ if ($Uninstall) {
     return
 }
 
+# The Defender exclusion first, so Defender can't remove the files while
+# they're downloaded or copied.
+if (Test-WantDefenderExclusion) {
+    Add-DefenderExclusion
+}
+
 $Source = Get-Source
 Stop-Zenbar
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
@@ -187,6 +265,10 @@ foreach ($file in $Files) {
 $script = if (Test-Path (Join-Path $Source 'install.ps1')) { Join-Path $Source 'install.ps1' } else { $PSCommandPath }
 if ($script -and ($script -ne (Join-Path $InstallDir 'install.ps1'))) {
     Copy-Item $script (Join-Path $InstallDir 'install.ps1') -Force
+}
+# a downloaded release has been copied: drop the download
+if ((Split-Path $Source -Leaf) -like 'download-*') {
+    Remove-Item $Source -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # Start menu entry: this is what Windows Search and zenbar's launcher find.

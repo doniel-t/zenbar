@@ -55,7 +55,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Windows may warn that zenbar.exe is from an unknown publisher, because the
-releases aren't code-signed. Choose *More info → Run anyway*.
+releases aren't code-signed. Choose *More info → Run anyway*. The installer
+also offers a Windows Defender exclusion, since Defender sometimes deletes
+zenbar by mistake (see [Windows Defender](#windows-defender)).
 
 **Update:** run the same command again. It stops zenbar, replaces it and
 starts the new version. Your settings stay.
@@ -67,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zenbar\inst
 ```
 
 This gives the normal taskbar back and removes the program, its Start menu
-entry and autostart. Your settings in `%USERPROFILE%\.config\zenbar` stay (delete
+entry, autostart, and the Defender exclusion if the installer added one. Your settings in `%USERPROFILE%\.config\zenbar` stay (delete
 that folder to remove them too).
 
 **Quit** without uninstalling: open the power popout and choose **Quit bar**,
@@ -76,6 +78,48 @@ launcher. The native taskbar comes back when zenbar exits. If zenbar is ever
 killed hard and the native taskbar stays hidden, run
 `"$env:LOCALAPPDATA\Programs\zenbar\zenbar.exe" --restore-taskbar` (or start
 zenbar again and quit it normally).
+
+### Windows Defender
+
+Defender sometimes mistakes zenbar for malware (typically as
+`Trojan:Win32/Bearfoos.B!ml`, a machine-learning guess) and deletes it, even
+days after installing. zenbar hooks the keyboard (for the launcher hotkey) and
+Explorer's taskbar (for tray icons and badges), starts with Windows and isn't
+code-signed: a pattern Defender's model dislikes. It's a false positive. If
+zenbar suddenly stops starting, or `zenbar.exe` is gone from
+`%LOCALAPPDATA%\Programs\zenbar`, this is why.
+
+**Let the installer add an exclusion:** it asks whether to exclude the zenbar
+folder from Defender's scans (the default answer is no). Say yes and confirm
+Windows' admin prompt. To decide without the question, run the installer with
+`-DefenderExclusion` (or `-NoDefenderExclusion`), or with the one-line install:
+
+```powershell
+$env:ZENBAR_DEFENDER_EXCLUSION = '1'; irm https://github.com/doniel-t/zenbar/releases/latest/download/install.ps1 | iex
+```
+
+The exclusion covers only `%LOCALAPPDATA%\Programs\zenbar`, and uninstalling
+removes it again (another admin prompt).
+
+**Or add it by hand:** *Windows Security → Virus & threat protection → Manage
+settings → Exclusions → Add or remove exclusions → Add an exclusion → Folder*,
+and pick `%LOCALAPPDATA%\Programs\zenbar`. In a PowerShell window started *as
+administrator*, run from your own account:
+
+```powershell
+Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\Programs\zenbar"
+```
+
+**Or allow just that detection:** *Windows Security → Virus & threat
+protection → Protection history*, open the zenbar entry → *Actions → Allow on
+device*. A later version might be flagged again under another name.
+
+If Defender already deleted zenbar, add the exclusion, then install again.
+
+An exclusion means Defender no longer scans that folder, so only add it for
+releases you got from this repository. If you can, report the false positive
+to Microsoft ([microsoft.com/wdsi/filesubmission](https://www.microsoft.com/wdsi/filesubmission))
+to help clear it for everyone.
 
 ### What zenbar needs
 
@@ -141,6 +185,7 @@ again to update.
 |---|---|
 | `-NoBuild` | Installs the existing `target\release` build without building |
 | `-IconPack` / `-NoIconPack` | Downloads (or updates) the Papirus icons / skips them, without asking. With `irm … \| iex`, set `$env:ZENBAR_ICONPACK = '1'` or `'0'` first |
+| `-DefenderExclusion` / `-NoDefenderExclusion` | Adds a Windows Defender exclusion for the install folder (admin prompt) / skips it, without asking. With `irm … \| iex`, set `$env:ZENBAR_DEFENDER_EXCLUSION = '1'` or `'0'` first. See [Windows Defender](#windows-defender) |
 | `-Uninstall` | Uninstalls (see [Install](#install)) |
 
 **Publishing a release:** bump `version` in `Cargo.toml`, commit, then push a
