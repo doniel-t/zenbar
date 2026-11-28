@@ -1,12 +1,12 @@
-//! caelum's hook DLL, loaded into Explorer's taskbar thread with
+//! zenbar's hook DLL, loaded into Explorer's taskbar thread with
 //! SetWindowsHookEx (see `src/sys/taskband.rs`).
 //!
 //! An app's ITaskbarList looks up the taskband window once, in `HrInit`, and
 //! keeps sending to it while that window exists. Apps that started before
-//! caelum (Discord at logon) therefore keep sending their overlay badges to
-//! Explorer's hidden `MSTaskSwWClass`, never to caelum. This hook sees those
+//! zenbar (Discord at logon) therefore keep sending their overlay badges to
+//! Explorer's hidden `MSTaskSwWClass`, never to zenbar. This hook sees those
 //! messages on Explorer's thread, before Explorer handles them, and hands a
-//! copy to caelum's receiver window synchronously, while the app's icon and
+//! copy to zenbar's receiver window synchronously, while the app's icon and
 //! shared-memory description are still alive.
 //!
 //! Runs inside explorer.exe: it must never panic, block for long or keep
@@ -58,7 +58,7 @@ unsafe fn forward(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
         if !is_taskband(h) {
             return;
         }
-        let class = wide("caelum-taskband");
+        let class = wide("zenbar-taskband");
         let rx = FindWindowW(class.as_ptr(), core::ptr::null());
         if rx.is_null() {
             return;
@@ -82,7 +82,7 @@ unsafe fn forward(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
 /// Only Windows calls this, as a hook procedure: `lp` is null or points to a
 /// valid `CWPSTRUCT` for the duration of the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn caelum_callwndproc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+pub unsafe extern "system" fn zenbar_callwndproc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && lp != 0 {
             let cwp = &*(lp as *const CWPSTRUCT);
@@ -98,7 +98,7 @@ pub unsafe extern "system" fn caelum_callwndproc(code: i32, wp: WPARAM, lp: LPAR
 /// Only Windows calls this, as a hook procedure: `lp` is null or points to a
 /// valid `MSG` for the duration of the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn caelum_getmsgproc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+pub unsafe extern "system" fn zenbar_getmsgproc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 && wp == PM_REMOVE as usize && lp != 0 {
             let m = &*(lp as *const MSG);

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,7 +19,7 @@ pub struct Config {
     /// edges tangentially; lower = tighter bend with longer thin tails;
     /// towards 1 = straighter (diagonal).
     pub corner_taper: f32,
-    /// Hide the native Windows taskbar while caelum runs (restored on exit).
+    /// Hide the native Windows taskbar while zenbar runs (restored on exit).
     pub hide_taskbar: bool,
     /// Global hotkey that opens the launcher, e.g. "win+space", "alt+space".
     /// Combos Windows reserves (Win + Space switches input languages) are
@@ -44,7 +44,7 @@ pub struct Config {
     pub weather_city: String,
     pub weather_lat: f32,
     pub weather_lon: f32,
-    /// Use the icon theme in ~/.config/caelum/icons (Papirus + your own
+    /// Use the icon theme in ~/.config/zenbar/icons (Papirus + your own
     /// <app>.svg / .png overrides) for the taskbar's app icons.
     pub icon_theme: bool,
     /// Draw the taskbar's app icons in black and white.
@@ -60,6 +60,7 @@ pub struct Config {
     /// "Label | path" to give a path its own name.
     pub launcher_home: Vec<HomeGroup>,
     /// Folder the launcher's `:r` mode shows (sub folders included).
+    /// Empty = no `:r` mode.
     pub reaction_dir: String,
     /// DeepL API key for translations in the launcher's `:j` mode (free keys
     /// end in ":fx"; get one at deepl.com/pro-api). Empty = no translations.
@@ -120,7 +121,7 @@ impl Default for Config {
                 group("Apps", &["File Explorer", "Settings", "Terminal"]),
                 group("Folders", &["Documents | ~\\Documents", "Downloads | ~\\Downloads", "Pictures | ~\\Pictures"]),
             ],
-            reaction_dir: "~\\Pictures\\Reaction Images".into(),
+            reaction_dir: String::new(),
             deepl_key: String::new(),
         }
     }
@@ -137,30 +138,61 @@ impl Config {
     }
 }
 
-/// caelum's data folder: `%USERPROFILE%\.config\caelum`.
+/// zenbar's data folder: `%USERPROFILE%\.config\zenbar`.
 ///
-/// Deliberately *not* under AppData: when caelum is started by a packaged
+/// Deliberately *not* under AppData: when zenbar is started by a packaged
 /// (MSIX) app, Windows silently redirects AppData writes into that app's
 /// private container, so the files would be invisible and differ depending on
-/// how caelum was launched. The user profile folder is never redirected.
+/// how zenbar was launched. The user profile folder is never redirected.
 pub fn dir() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        let d = home.join(".config").join("caelum");
-        let _ = std::fs::create_dir_all(&d);
-        // one-time migration from the old AppData location
-        if !d.join("config.toml").exists()
-            && let Some(old) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("caelum"))
-            && let Ok(entries) = std::fs::read_dir(&old)
-        {
-            for e in entries.flatten() {
-                let _ = std::fs::copy(e.path(), d.join(e.file_name()));
-            }
+        let d = home.join(".config").join("zenbar");
+        if !d.exists() {
+            adopt_old_folder(&home, &d);
         }
+        let _ = std::fs::create_dir_all(&d);
         d
     })
     .clone()
+}
+
+/// zenbar used to be called caelum (and before that kept its files in
+/// AppData). The first time zenbar runs, it takes over the old folder:
+/// `%USERPROFILE%\.config\caelum` is moved (copied if it's in use), or
+/// `%APPDATA%\caelum` is copied.
+fn adopt_old_folder(home: &Path, new: &Path) {
+    let old = home.join(".config").join("caelum");
+    if old.is_dir() {
+        if std::fs::rename(&old, new).is_err() {
+            copy_dir(&old, new);
+        }
+        // the old name's logs
+        for log in ["caelum.log", "caelum.old.log"] {
+            let _ = std::fs::remove_file(new.join(log));
+        }
+        return;
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("caelum"))
+        && appdata.is_dir()
+    {
+        copy_dir(&appdata, new);
+    }
+}
+
+/// Copies a folder with everything in it (best effort).
+fn copy_dir(from: &Path, to: &Path) {
+    let _ = std::fs::create_dir_all(to);
+    let Ok(entries) = std::fs::read_dir(from) else { return };
+    for e in entries.flatten() {
+        let target = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy_dir(&e.path(), &target);
+        } else {
+            let _ = std::fs::copy(e.path(), target);
+        }
+    }
 }
 
 impl Config {
@@ -168,7 +200,7 @@ impl Config {
     /// are added to it (its comments and everything else are kept).
     ///
     /// A file that doesn't parse is never overwritten: it's copied to
-    /// `config.toml.bad`, caelum runs on the defaults, and the problem is
+    /// `config.toml.bad`, zenbar runs on the defaults, and the problem is
     /// returned so the UI can show it.
     pub fn load() -> (Config, Option<String>) {
         let path = dir().join("config.toml");

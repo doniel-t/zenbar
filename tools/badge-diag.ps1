@@ -6,7 +6,7 @@
     2. UserNotificationListener access from an unpackaged desktop process
     3. Visual: screenshots of each taskbar button's bounding rectangle
 
-  Run with the normal Windows taskbar VISIBLE (stop caelum first):
+  Run with the normal Windows taskbar VISIBLE (stop zenbar first):
     powershell -ExecutionPolicy Bypass -File tools\badge-diag.ps1 -Out C:\temp\badge-diag
 #>
 param([string]$Out = "$env:TEMP\badge-diag")

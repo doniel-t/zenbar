@@ -1,4 +1,4 @@
-//! Right-click menus, drawn by caelum itself (see `ui::menu`).
+//! Right-click menus, drawn by zenbar itself (see `ui::menu`).
 //!
 //! A short-lived thread builds the entries, hands them to the UI, waits for
 //! the pick and executes it. App menus mirror the Windows taskbar menu: the
@@ -190,7 +190,7 @@ fn tidy(items: Vec<(MenuItem, Option<Arc<RenderImage>>)>) -> Vec<(MenuItem, Opti
 
 /// Builds the menu, asks the UI to show it, then executes the pick.
 pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
-    let spawned = std::thread::Builder::new().name("caelum-menu".into()).spawn(move || unsafe {
+    let spawned = std::thread::Builder::new().name("zenbar-menu".into()).spawn(move || unsafe {
         super::com::init_sta();
         let mut items: Vec<(MenuItem, Option<Arc<RenderImage>>)> = Vec::new();
         let mut jump: Option<JumpList> = None;
@@ -221,10 +221,10 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
             }
             MenuKind::Taskbar { .. } => {
                 items.push((item(ID_TASKMGR, glyph::TASKMGR, "Task Manager", true, false), None));
-                items.push((item(ID_SETTINGS, glyph::SETTINGS, "Caelum settings", true, false), None));
+                items.push((item(ID_SETTINGS, glyph::SETTINGS, "Zenbar settings", true, false), None));
                 items.push((item(ID_WINDOWS_SETTINGS, glyph::SETTINGS, "Windows taskbar settings", true, false), None));
                 items.push((sep(), None));
-                items.push((item(ID_QUIT, glyph::POWER, "Quit caelum", true, false), None));
+                items.push((item(ID_QUIT, glyph::POWER, "Quit zenbar", true, false), None));
             }
             MenuKind::App { windows, lnk, exe, name, stems } => {
                 // 1. the app's jump list, exactly as the Windows taskbar shows it

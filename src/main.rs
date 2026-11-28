@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! caelum: a desktop shell for Windows 11 (bar, popouts, launcher, tray).
+//! zenbar: a desktop shell for Windows 11 (bar, popouts, launcher, tray).
 //!
 //! `main` only decides between a command-line tool (`cli`) and the shell
 //! itself (`app`).

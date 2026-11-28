@@ -1,9 +1,9 @@
 //! Command-line tools that run instead of the shell.
 //!
 //! * `--restore-taskbar`: give the native taskbar and tray icons back to
-//!   Explorer (after caelum was killed hard), then exit.
+//!   Explorer (after zenbar was killed hard), then exit.
 //! * `--dump-jumplist <exe>`: print what an app's right-click menu would show.
-//! * `--wait-for-instance <pid>`: used by caelum itself when it restarts.
+//! * `--wait-for-instance <pid>`: used by zenbar itself when it restarts.
 
 use crate::sys;
 
@@ -17,7 +17,7 @@ pub fn run(args: &[String]) -> bool {
     }
     if args.iter().any(|a| a == "--restore-taskbar") {
         sys::taskband::release();
-        // apps whose tray icons died with a crashed caelum add them to Explorer again
+        // apps whose tray icons died with a crashed zenbar add them to Explorer again
         sys::tray::broadcast_created();
         sys::shell::restore_taskbar();
         return true;

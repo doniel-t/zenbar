@@ -239,8 +239,35 @@ impl Overlay {
                             "Uptime".into(),
                         ),
                         p_up,
-                    )),
+                    ))
+                    .child(rise(self.config_link(cx), p_up)),
             )
+    }
+
+    /// "Open config folder": shows zenbar's data folder (config.toml, state.toml,
+    /// the log, icons) in Explorer.
+    fn config_link(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        const ID: &str = "settings-config-link";
+        let hv = self.hover.get(&ID.into());
+        let color = mix(theme::ON_SURFACE_VAR(), theme::PRIMARY(), 0.4 + 0.6 * hv);
+        div()
+            .id(ID)
+            .h(px(20.))
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(6.))
+            .px(px(4.))
+            .cursor_pointer()
+            .text_size(px(11.5))
+            .text_color(color)
+            .on_hover(self.hoverable(ID, cx))
+            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                let dir = crate::config::dir().to_string_lossy().into_owned();
+                this.shell.read(cx).send(crate::sys::Cmd::LaunchPath(dir));
+            }))
+            .child(icon(ic::FOLDER_OPEN, 11.0, color))
+            .child("Open config folder")
     }
 
     // -------------------------------------------------------------------- tray

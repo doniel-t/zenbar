@@ -91,7 +91,7 @@ pub fn spawn(updates: flume::Sender<Update>) -> Services {
 fn spawn_thumbs(updates: flume::Sender<Update>) -> flume::Sender<ThumbReq> {
     let (tx, rx) = flume::unbounded::<ThumbReq>();
     std::thread::Builder::new()
-        .name("caelum-thumbs".into())
+        .name("zenbar-thumbs".into())
         .spawn(move || {
             super::com::init_sta();
             // newest requests first: what's on screen now beats what was scrolled past
@@ -220,7 +220,7 @@ fn spawn_clip(updates: flume::Sender<Update>) -> flume::Sender<ClipReq> {
     use windows::ApplicationModel::DataTransfer::{Clipboard, ClipboardHistoryItem};
     let (tx, rx) = flume::unbounded::<ClipReq>();
     std::thread::Builder::new()
-        .name("caelum-cliphist".into())
+        .name("zenbar-cliphist".into())
         .spawn(move || {
             // The clipboard is a single-threaded WinRT class: from an MTA
             // thread every call fails with 0x8000001D ("activating a
@@ -329,7 +329,7 @@ fn clip_bitmap(content: &windows::ApplicationModel::DataTransfer::DataPackageVie
 fn spawn_jisho(updates: flume::Sender<Update>) -> flume::Sender<(String, String)> {
     let (tx, rx) = flume::unbounded::<(String, String)>();
     std::thread::Builder::new()
-        .name("caelum-jisho".into())
+        .name("zenbar-jisho".into())
         .spawn(move || {
             // the IME's reading lookup (romaji) is single-threaded COM
             super::com::init_sta();
@@ -597,7 +597,7 @@ mod tests {
         assert_eq!(super::curl_quote("x\ny"), "x\\ny");
     }
 
-    /// Reaches DeepL: `cargo test --release --bin caelum deepl -- --ignored --nocapture`
+    /// Reaches DeepL: `cargo test --release --bin zenbar deepl -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn deepl_rejects_a_fake_key() {
@@ -606,7 +606,7 @@ mod tests {
         assert!(matches!(r, Err(e) if e.contains("accept the key")));
     }
 
-    /// Uses the key from config.toml: `cargo test --release --bin caelum deepl_real -- --ignored --nocapture`
+    /// Uses the key from config.toml: `cargo test --release --bin zenbar deepl_real -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn deepl_real_with_readings() {

@@ -1,4 +1,6 @@
-# caelum
+# zenbar
+
+<img src="assets/icon/zenbar-256.png" alt="zenbar icon: a pink Z on a dark rounded square with clouds of blue dots" width="96" align="right">
 
 A smooth, animated, dark desktop shell for Windows 11, written in Rust with
 [GPUI](https://gpui.rs). It replaces the native taskbar with a bar at the
@@ -6,13 +8,14 @@ bottom of every monitor, and popouts that grow out of that bar: a launcher, a
 dashboard, a media player, a volume mixer, a network panel, a settings flyout
 with the system tray, and a power menu.
 
-It was inspired by the *caelestia-shell* Hyprland rice and reworked for
+It was inspired by the *caelestia-shell* Hyprland rice (and was called
+caelum until it was renamed), and reworked for
 Windows. It runs on its own and doesn't need Windhawk, Rainmeter or Explorer
-patches. Quitting caelum gives you the normal taskbar back.
+patches. Quitting zenbar gives you the normal taskbar back.
 
-- [Requirements](#requirements)
-- [Build and run](#build-and-run)
-- [Using caelum](#using-caelum)
+- [Install](#install)
+- [Build from source](#build-from-source)
+- [Using zenbar](#using-zenbar)
   - [The bar](#the-bar) · [The launcher](#the-launcher) · [Popouts](#popouts) ·
     [Settings flyout](#settings-flyout) · [Right-click menus](#right-click-menus) ·
     [Window previews](#window-previews) · [Badges and attention](#badges-and-attention) ·
@@ -25,61 +28,130 @@ patches. Quitting caelum gives you the normal taskbar back.
 
 ---
 
-## Requirements
+## Install
 
-- **Windows 11**.
-- **Rust 1.85 or newer** (the crate uses edition 2024).
-- `curl.exe`, which ships with Windows. caelum uses it for weather, Jisho and
-  DeepL requests.
+zenbar runs on **Windows 11** and installs for your user only (no admin
+rights). Open **PowerShell** (or Windows Terminal) and run:
 
-Optional, for single features:
+```powershell
+irm https://github.com/doniel-t/zenbar/releases/latest/download/install.ps1 | iex
+```
+
+This downloads the latest release and installs it to
+`%LOCALAPPDATA%\Programs\zenbar`. It adds **zenbar** to the Start menu, so
+Windows Search finds it, and to *Settings → Apps*, so you can uninstall it.
+Then it starts zenbar. From then on zenbar starts with Windows (switch that off
+in its Settings flyout).
+
+**Prefer not to pipe a script into PowerShell?** Download
+`zenbar-windows-x64.zip` from the
+[latest release](https://github.com/doniel-t/zenbar/releases/latest), unpack
+it, then right-click `install.ps1` → **Run with PowerShell**, or run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Windows may warn that zenbar.exe is from an unknown publisher, because the
+releases aren't code-signed. Choose *More info → Run anyway*.
+
+**Update:** run the same command again. It stops zenbar, replaces it and
+starts the new version. Your settings stay.
+
+**Uninstall:** *Settings → Apps → Installed apps → zenbar → Uninstall*, or:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\zenbar\install.ps1" -Uninstall
+```
+
+This gives the normal taskbar back and removes the program, its Start menu
+entry and autostart. Your settings in `%USERPROFILE%\.config\zenbar` stay (delete
+that folder to remove them too).
+
+**Quit** without uninstalling: open the power popout and choose **Quit bar**,
+right-click the bar and choose **Quit zenbar**, or type `> quit` in the
+launcher. The native taskbar comes back when zenbar exits. If zenbar is ever
+killed hard and the native taskbar stays hidden, run
+`"$env:LOCALAPPDATA\Programs\zenbar\zenbar.exe" --restore-taskbar` (or start
+zenbar again and quit it normally).
+
+### What zenbar needs
+
+`curl.exe` (ships with Windows) for weather, Jisho and DeepL. Some features
+need more:
 
 | Feature | Needs |
 |---|---|
 | File search in the launcher | Windows Search indexing turned on (the default) |
 | `:c` clipboard history | Clipboard history turned on (*Settings → System → Clipboard*, the one **Win + V** shows) |
+| `:r` reaction images | A folder set as `reaction_dir` in the config |
 | Readings and romaji in `:j` | The Japanese input method installed |
 | Translations in `:j` | A DeepL API key (`deepl_key`) |
 | Themed taskbar icons | The Papirus icon theme copied into the data folder (see [Icon theme](#icon-theme)) |
 
-## Build and run
+### Autostart
+
+zenbar starts with Windows. The first time it runs, it adds itself to
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at whichever
+`zenbar.exe` is running (and updated if you move it). Switch it off or on
+again with **Start with Windows** in the Settings flyout. Task Manager's
+*Startup apps* page works too. Debug builds (`cargo run`) never register
+themselves.
+
+Only one zenbar runs at a time. Starting a second one just exits.
+
+---
+
+## Build from source
+
+You need:
+
+- **Rust 1.85 or newer** (the crate uses edition 2024), from [rustup.rs](https://rustup.rs);
+- **Visual Studio's C++ build tools** (the "Desktop development with C++"
+  workload), which bring the MSVC linker and `rc.exe` for the app icon.
 
 ```powershell
+git clone https://github.com/doniel-t/zenbar
+cd zenbar
 cargo run --release
 ```
 
 This builds two things into `target\release\`:
 
-- `caelum.exe`, the shell;
-- `caelum_hook.dll`, a small helper (the `hook/` crate). Keep it next to
-  `caelum.exe`. See [Badges and attention](#badges-and-attention) for why.
+- `zenbar.exe`, the shell;
+- `zenbar_hook.dll`, a small helper (the `hook/` crate). Keep it next to
+  `zenbar.exe`. See [Badges and attention](#badges-and-attention) for why.
 
-The release build has no console window. **To quit**, open the power popout
-and choose **Quit bar**, or right-click the bar and choose **Quit caelum**, or
-type `> quit` in the launcher. The native taskbar comes back when caelum exits.
+The release build has no console window. To quit it, see [Install](#install).
 
-If caelum is ever killed hard and the native taskbar stays hidden, run:
+**Install your own build** the same way a release installs:
 
 ```powershell
-.\target\release\caelum.exe --restore-taskbar
+powershell -ExecutionPolicy Bypass -File tools\install.ps1
 ```
 
-Starting caelum again and quitting it normally also restores it.
+From the repo, the script builds the release version first, then installs it
+as described in [Install](#install). Because the installed copy is what runs,
+you can keep rebuilding in the repo while zenbar is running. Run the script
+again to update.
 
-### Autostart
+| Option | Does |
+|---|---|
+| `-NoBuild` | Installs the existing `target\release` build without building |
+| `-Uninstall` | Uninstalls (see [Install](#install)) |
 
-A release build starts with Windows. The first time it runs, it adds itself to
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing at whichever
-`caelum.exe` is running (and updated if you move it). Switch it off or on
-again with **Start with Windows** in the Settings flyout. Task Manager's
-*Startup apps* page works too. Debug builds (`cargo run`) never register
-themselves.
+**Publishing a release:** bump `version` in `Cargo.toml`, commit, then push a
+matching tag. The *Release* workflow builds, tests and publishes the release
+that the install command downloads.
 
-Only one caelum runs at a time. Starting a second one just exits.
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ---
 
-## Using caelum
+## Using zenbar
 
 ### The bar
 
@@ -120,7 +192,7 @@ Settings flyout.
 | Hover | A live [preview](#window-previews) after a short delay. |
 
 Pinned apps are read from Explorer's own pinned-taskbar folder, so pinning in
-caelum and pinning in Windows are the same thing. Changes are picked up
+zenbar and pinning in Windows are the same thing. Changes are picked up
 within a few seconds. With `icon_grayscale = true`, icons are drawn in black
 and white and the focused app shows in colour.
 
@@ -149,8 +221,8 @@ Apps you launch often float to the top (launch counts are saved).
 
 | Prefix | Mode |
 |---|---|
-| `>` | caelum's own commands: open any popout, power actions, media controls, mute, switch or step virtual desktops, change theme, switch input language, toggle the Japanese IME, toggle the translucent bar, restart or quit caelum |
-| `:r` | Reaction images from `reaction_dir` (subfolders included), as a masonry gallery. **Enter** copies the image as a file, so GIFs keep moving when pasted into Discord or a chat. Still images are copied as a picture too. |
+| `>` | zenbar's own commands: open any popout, power actions, media controls, mute, switch or step virtual desktops, change theme, switch input language, toggle the Japanese IME, toggle the translucent bar, restart or quit zenbar |
+| `:r` | Reaction images from `reaction_dir` (subfolders included), as a masonry gallery. Only there when `reaction_dir` is set in the config. **Enter** copies the image as a file, so GIFs keep moving when pasted into Discord or a chat. Still images are copied as a picture too. |
 | `:c` | The Windows clipboard history. Enter puts an entry back on the clipboard. |
 | `:j` | Japanese: romaji → hiragana and katakana (`taberu` → たべる / タベル), a jisho.org dictionary lookup, and with a `deepl_key` a DeepL translation (Japanese → English, anything else → Japanese) with readings and romaji. |
 
@@ -191,13 +263,15 @@ is blurred and dimmed (`dim`).
 
 ### Settings flyout
 
-Opened with the gear on the bar (or right-click the bar → *Caelum settings*).
+Opened with the gear on the bar (or right-click the bar → *Zenbar settings*).
 If something is wrong with your setup (a config file with a mistake, a hotkey
-caelum doesn't understand), a red banner at the top says so.
+zenbar doesn't understand), a red banner at the top says so.
 
 - **Profile header**: the configured avatar (see `avatar`) with a kaomoji
   speech bubble, a greeting, your account's full name, `user@host`, Windows
   version and build, and uptime.
+- **Open config folder** (under the header's info chips): opens the
+  folder with `config.toml`, `state.toml`, the log and your icons in Explorer.
 - **System tray**: the notification-area icons of your apps. Left-click and
   right-click behave as in Windows' tray (right-click opens the app's own
   menu). Hover shows the tooltip in the card header.
@@ -214,10 +288,10 @@ caelum doesn't understand), a red banner at the top says so.
 
 ### Right-click menus
 
-caelum draws all right-click menus itself, in its own style, at the cursor:
+zenbar draws all right-click menus itself, in its own style, at the cursor:
 
-- **Bar background**: Task Manager, Caelum settings, Windows taskbar settings,
-  Quit caelum.
+- **Bar background**: Task Manager, Zenbar settings, Windows taskbar settings,
+  Quit zenbar.
 - **App icon**: the app's jump list (*Tasks* and *Recent*, exactly what the
   Windows taskbar shows), launch the app, pin/unpin, close (all) windows.
 - **Music chip**: play/pause, next, previous.
@@ -230,7 +304,7 @@ Hovering an app icon (after `preview_delay_ms`) shows a card with a **live**
 preview of each of the app's windows. Windows composites the real window into
 the card (a DWM thumbnail, the same mechanism the native taskbar uses). When
 you move along the dock, the card glides to the next icon instead of popping.
-Minimized windows can't be composited, so caelum keeps their last-seen frame
+Minimized windows can't be composited, so zenbar keeps their last-seen frame
 and shows that instead. Turn previews off with `previews = false`.
 
 ### Badges and attention
@@ -241,28 +315,28 @@ and shows that instead. Turn previews off with `previews = false`.
   (Discord's red dot, Outlook's envelope, Teams' status) are shown on the dock
   icon, and so are counts in titles like "(3) Inbox".
 
-Apps that started *before* caelum (Discord at logon, for example) keep
-sending their badges to Explorer's hidden taskbar. `caelum_hook.dll` forwards
-those to caelum. Without the DLL, such badges appear only after the app
+Apps that started *before* zenbar (Discord at logon, for example) keep
+sending their badges to Explorer's hidden taskbar. `zenbar_hook.dll` forwards
+those to zenbar. Without the DLL, such badges appear only after the app
 restarts.
 
 ### Themes
 
-Four palettes, switchable from Settings or with `> theme`:
+Four palettes, switchable from Settings or with `> theme`. **Retro** is what zenbar starts with:
 
 | Theme | Look |
 |---|---|
 | **Default** | Dark Material-You palette inspired by caelestia |
 | **Midnight** | Near-black with cool blue accents |
 | **Rosé** | Warm dark with pink and mauve accents |
-| **Retro** | Midnight's colours with sharp corners, Geist Mono / Geist Pixel type (bundled), and animated dithered waves behind the bar and popouts |
+| **Retro** (default) | Midnight's colours with sharp corners, Geist Mono / Geist Pixel type (bundled), and animated dithered waves behind the bar and popouts |
 
 The choice is saved and survives restarts.
 
 ### Icon theme
 
 With `icon_theme = true`, the dock's app icons come from
-`%USERPROFILE%\.config\caelum\icons\`, in this order:
+`%USERPROFILE%\.config\zenbar\icons\`, in this order:
 
 1. your own overrides: `<exe name>.svg` or `.png` (for example `discord.png`);
 2. the [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)
@@ -278,7 +352,7 @@ never touched.
 Every monitor gets its own bar and its own popout layer. With
 `apps_per_monitor = true`, each dock lists only the windows on its monitor.
 Per-screen choices (hidden elements, translucent bar) are remembered per
-monitor. When you plug in or unplug a monitor or change a resolution, caelum
+monitor. When you plug in or unplug a monitor or change a resolution, zenbar
 restarts itself so every screen gets a correctly sized bar.
 
 With `hide_on_fullscreen = true`, a monitor's bar hides while a fullscreen app
@@ -288,16 +362,21 @@ With `hide_on_fullscreen = true`, a monitor's bar hides while a fullscreen app
 
 ## Configuration
 
-Everything caelum stores lives in **`%USERPROFILE%\.config\caelum\`**. This is
+Everything zenbar stores lives in **`%USERPROFILE%\.config\zenbar\`**. This is
 deliberately not under AppData, because Windows silently redirects AppData
-writes for processes started by packaged apps. Files from an older
-`%APPDATA%\caelum` folder are copied over once.
+writes for processes started by packaged apps.
 
-`config.toml` is yours to edit. caelum creates it on first run, and when a
+zenbar used to be called **caelum**. The first time zenbar runs, it moves
+`%USERPROFILE%\.config\caelum\` over (or copies an even older
+`%APPDATA%\caelum\`), and moves the `caelum` autostart entry to `zenbar`,
+on or off as it was. Quit caelum before starting zenbar: they don't know
+about each other and would both try to be your taskbar.
+
+`config.toml` is yours to edit. zenbar creates it on first run, and when a
 newer version brings new options, adds just those (your comments and
-everything else stay as they are). If the file has a mistake, caelum never
+everything else stay as they are). If the file has a mistake, zenbar never
 overwrites it: it copies it to `config.toml.bad`, runs with the defaults, and
-shows the problem at the top of the Settings flyout (and in `caelum.log`).
+shows the problem at the top of the Settings flyout (and in `zenbar.log`).
 [`config.example.toml`](config.example.toml) shows every option with a
 comment.
 
@@ -310,7 +389,7 @@ comment.
 | `corner_width` | `130.0` | How far the screen-edge curves run along the bar (`0` = no curves) |
 | `corner_height` | `120.0` | How far the curves climb up the screen edges |
 | `corner_taper` | `0.35` | Curve shape: `0.5` smooth sweep, lower is a tighter bend with longer thin tails, towards `1` straighter |
-| `hide_taskbar` | `true` | Hide the native taskbar while caelum runs |
+| `hide_taskbar` | `true` | Hide the native taskbar while zenbar runs |
 | `launcher_hotkey` | `"win+space"` | Launcher hotkey, such as `"alt+space"` or `"ctrl+shift+k"`. Modifiers are `ctrl`, `alt`, `shift`, `win`. Keys are a letter or digit, `f1`–`f24`, `space`, `enter`, `tab`, `esc`, `backspace`, `insert`, `delete`, `home`, `end`, `pageup`, `pagedown` or an arrow (`up`, `down`, `left`, `right`). An invalid hotkey is reported in Settings. Combos Windows reserves (Win + Space normally switches input language) are intercepted, so Windows no longer sees them. |
 | `clock_24h` | `true` | 24-hour clock |
 | `hide_on_fullscreen` | `true` | Hide a monitor's bar while a fullscreen app is in front on it |
@@ -325,12 +404,12 @@ comment.
 | `icon_mono` | `true` | Prefer Papirus' monochrome icons |
 | `previews` | `true` | Live window previews on hover |
 | `preview_delay_ms` | `350` | Hover delay before the first preview |
-| `reaction_dir` | `'~\Pictures\Reaction Images'` | Folder for the launcher's `:r` mode |
+| `reaction_dir` | `""` | Folder for the launcher's `:r` mode (subfolders included). Empty = no `:r` mode |
 | `deepl_key` | `""` | DeepL API key for `:j` translations. Free keys end in `:fx`. Empty = no translations. |
 | `[[launcher_home]]` | *Apps* and *Folders* | The launcher's start page, see below |
 
 `~` means your user folder, and `%VAR%` is replaced by that environment
-variable. Changes take effect after restarting caelum (`> restart`).
+variable. Changes take effect after restarting zenbar (`> restart`).
 
 **Start page groups:**
 
@@ -349,14 +428,14 @@ program. `Label | target` gives an item its own name.
 
 ### Other files in the data folder
 
-These are written by caelum. You don't need to edit them.
+These are written by zenbar. You don't need to edit them.
 
 | File | Holds |
 |---|---|
-| `state.toml` | What caelum remembers between runs: the theme, your dock order, launcher launch counts, and per screen the hidden bar elements and translucency. Saved in the background, atomically. |
-| `caelum.log`, `caelum.old.log` | This run's log and the previous run's |
+| `state.toml` | What zenbar remembers between runs: the theme, your dock order, launcher launch counts, and per screen the hidden bar elements and translucency. Saved in the background, atomically. |
+| `zenbar.log`, `zenbar.old.log` | This run's log and the previous run's |
 | `config.toml.bad` | A copy of a config file that had a mistake (see above) |
-| `taskbar_restore` | The native taskbar's original auto-hide state (only while caelum hides it, used for crash recovery) |
+| `taskbar_restore` | The native taskbar's original auto-hide state (only while zenbar hides it, used for crash recovery) |
 | `icons\` | Your icon overrides and the optional Papirus theme |
 
 Older versions kept the contents of `state.toml` in separate files
@@ -383,20 +462,20 @@ background threads in `src/sys/`, which talk to the UI over two channels:
 
 | Thread | Job |
 |---|---|
-| `caelum-worker` | The main loop (`sys/worker/`). Runs commands and polls windows, desktops, CPU and RAM, volume, mixer, media, network, keyboard, and so on, each on its own timer. Only sends updates when something changed. Anything that can block for long runs on one of the threads below instead. |
-| `caelum-events` | A Win32 message loop that owns the WinEvent hooks (focus, windows appearing or disappearing, title changes, so the bar reacts within a frame), the shell hook window (flashing, display changes), the registered hotkey, the tray window and the taskband window |
-| `caelum-hotkey` | The low-level keyboard hook for hotkeys Windows reserves. It runs alone, because Windows drops a slow hook. Hotkey presses go straight to the UI, so the launcher opens even while the worker is busy. |
-| `caelum-launch` | Starts apps, files and URIs (`ShellExecute`, on a single-threaded COM apartment as the shell requires) |
-| `caelum-apps` | Builds the app index (names first, then icons) and watches the pinned folder |
-| `caelum-files` | Windows Search queries. While you type, only the newest query is searched. |
-| `caelum-thumbs`, `caelum-cliphist`, `caelum-jisho` | Launcher services: thumbnails and reaction images, clipboard history and copying files, dictionary and translation |
-| `caelum-snapshot` | Captures last frames of windows for previews of minimized windows (`PrintWindow` can hang on a frozen app, so it never runs on the worker) |
-| `caelum-audio` | WASAPI loopback capture, FFT, visualizer bands and tempo |
-| `caelum-weather` | The weather refresh |
-| `caelum-prefs` | Writes `state.toml` in the background |
-| `caelum-menu` | One short-lived thread per right-click menu: builds it, waits for your pick, runs it |
+| `zenbar-worker` | The main loop (`sys/worker/`). Runs commands and polls windows, desktops, CPU and RAM, volume, mixer, media, network, keyboard, and so on, each on its own timer. Only sends updates when something changed. Anything that can block for long runs on one of the threads below instead. |
+| `zenbar-events` | A Win32 message loop that owns the WinEvent hooks (focus, windows appearing or disappearing, title changes, so the bar reacts within a frame), the shell hook window (flashing, display changes), the registered hotkey, the tray window and the taskband window |
+| `zenbar-hotkey` | The low-level keyboard hook for hotkeys Windows reserves. It runs alone, because Windows drops a slow hook. Hotkey presses go straight to the UI, so the launcher opens even while the worker is busy. |
+| `zenbar-launch` | Starts apps, files and URIs (`ShellExecute`, on a single-threaded COM apartment as the shell requires) |
+| `zenbar-apps` | Builds the app index (names first, then icons) and watches the pinned folder |
+| `zenbar-files` | Windows Search queries. While you type, only the newest query is searched. |
+| `zenbar-thumbs`, `zenbar-cliphist`, `zenbar-jisho` | Launcher services: thumbnails and reaction images, clipboard history and copying files, dictionary and translation |
+| `zenbar-snapshot` | Captures last frames of windows for previews of minimized windows (`PrintWindow` can hang on a frozen app, so it never runs on the worker) |
+| `zenbar-audio` | WASAPI loopback capture, FFT, visualizer bands and tempo |
+| `zenbar-weather` | The weather refresh |
+| `zenbar-prefs` | Writes `state.toml` in the background |
+| `zenbar-menu` | One short-lived thread per right-click menu: builds it, waits for your pick, runs it |
 
-If any thread panics, caelum logs it, gives the taskbar back and exits,
+If any thread panics, zenbar logs it, gives the taskbar back and exits,
 instead of running on half broken.
 
 ### Windows per monitor
@@ -418,7 +497,7 @@ has settled.
 
 ### Hiding the native taskbar
 
-Before changing anything, caelum writes the taskbar's original auto-hide
+Before changing anything, zenbar writes the taskbar's original auto-hide
 state to `taskbar_restore`. It then switches the taskbar to auto-hide and
 hides Explorer's taskbar windows, re-hiding them every two seconds because
 Explorer shows them again after restarts. On exit, after a panic, or with
@@ -428,23 +507,23 @@ Explorer is told to recompute the work area.
 ### System tray
 
 Apps add tray icons by sending `WM_COPYDATA` to the first `Shell_TrayWnd`
-window they find. caelum creates its own topmost `Shell_TrayWnd` (the approach
+window they find. zenbar creates its own topmost `Shell_TrayWnd` (the approach
 ManagedShell, Cairo and RetroBar use) and broadcasts `TaskbarCreated`, which
-makes every running app add its icons again, this time to caelum. Appbar
+makes every running app add its icons again, this time to zenbar. Appbar
 messages are forwarded to Explorer's real taskbar. Clicks in the Settings tray
 card are sent to the app exactly as a click in the notification area would be.
-On exit, caelum's window goes away and a second broadcast hands every icon
+On exit, zenbar's window goes away and a second broadcast hands every icon
 back to Explorer.
 
 ### Overlay badges
 
 An app's `ITaskbarList3::SetOverlayIcon` finds the taskbar through the
 `TaskbandHWND` property of `Shell_TrayWnd` and sends it undocumented private
-messages. caelum points that property at its own hidden window while it runs
-(and restores it on exit). For apps that bound to Explorer before caelum
-started, `caelum_hook.dll` is loaded into Explorer's taskbar thread with
+messages. zenbar points that property at its own hidden window while it runs
+(and restores it on exit). For apps that bound to Explorer before zenbar
+started, `zenbar_hook.dll` is loaded into Explorer's taskbar thread with
 `SetWindowsHookEx` and forwards the same two messages (icon and description)
-to caelum. It never panics or blocks for long, and it does nothing else.
+to zenbar. It never panics or blocks for long, and it does nothing else.
 
 ### Workspaces, media, audio
 
@@ -454,7 +533,7 @@ to caelum. It never panics or blocks for long, and it does nothing else.
   Windows builds.
 - **Media** comes from the Windows media controls (SMTC, the same source as
   the volume flyout), so it works with Spotify, browsers and most players.
-- **Visualizer and beat**: caelum captures what the speakers play (WASAPI
+- **Visualizer and beat**: zenbar captures what the speakers play (WASAPI
   loopback), runs an FFT and publishes 28 smoothed log-spaced bands that the
   UI reads every frame, without going through the update channel. A tempo
   tracker finds the beat from bass and treble onsets (autocorrelation over 8
@@ -487,16 +566,19 @@ display frame.
 ## Project layout
 
 ```
-Cargo.toml              the caelum binary + the hook crate (one workspace)
+Cargo.toml              the zenbar binary + the hook crate (one workspace)
+build.rs                embeds the app icon and version details into zenbar.exe
+assets/icon/            the app icon: zenbar.svg (source), zenbar.ico (generated)
+examples/make-icon.rs   renders zenbar.svg into zenbar.ico
 config.example.toml     every config option, with comments
-hook/                   caelum_hook.dll: forwards badges from Explorer's taskbar thread
+hook/                   zenbar_hook.dll: forwards badges from Explorer's taskbar thread
 src/
   main.rs               picks a command-line tool (cli.rs) or the shell (app.rs)
   cli.rs                --restore-taskbar, --dump-jumplist
   app.rs                start-up, one bar + overlay window per monitor, restart, quit
   config.rs             config.toml and the data folder
-  prefs.rs              state.toml: what caelum remembers between runs
-  logger.rs             caelum.log
+  prefs.rs              state.toml: what zenbar remembers between runs
+  logger.rs             zenbar.log
   anim.rs theme.rs      springs and frame clock; palettes, fonts and icon glyphs
   state/                Shell, the shared state every window observes
     apply.rs            taking in the worker's updates
@@ -526,9 +608,9 @@ src/
     menu.rs network.rs  right-click menus; the network panel
     text_field.rs calc.rs kana.rs retro.rs   input field, calculator, romaji, Retro effects
     assets/             fonts (Geist, OFL) and sprites
-tools/                  diagnostic PowerShell scripts for badges
+tools/                  install.ps1 (install / update / uninstall) and diagnostic scripts for badges
 docs/                   IMPROVEMENT_PLAN.md
-.github/workflows/      CI: fmt, clippy and tests on Windows
+.github/workflows/      CI (fmt, clippy, tests) and Release (publishes on a version tag)
 ```
 
 ---
@@ -541,10 +623,10 @@ docs/                   IMPROVEMENT_PLAN.md
 |---|---|
 | `--restore-taskbar` | Gives the native taskbar and tray icons back to Explorer, then exits |
 | `--dump-jumplist <exe>` | Prints what the right-click menu would show for an app (for example `msedge`) |
-| `--wait-for-instance <pid>` | Used by caelum itself when it restarts: waits for the old instance to exit |
+| `--wait-for-instance <pid>` | Used by zenbar itself when it restarts: waits for the old instance to exit |
 
-**The log.** caelum writes `caelum.log` in the data folder (the previous
-run's is kept as `caelum.old.log`): warnings and errors (a broken config, a
+**The log.** zenbar writes `zenbar.log` in the data folder (the previous
+run's is kept as `zenbar.old.log`): warnings and errors (a broken config, a
 missing hook DLL, a failed launch, a panic) and, if asked for, much more.
 Debug builds also print it to the console.
 
@@ -552,34 +634,36 @@ Debug builds also print it to the console.
 
 | Variable | Effect |
 |---|---|
-| `CAELUM_LOG=<level>` | How much to log: `error`, `warn`, `info` (default), `debug` or `trace` |
-| `CAELUM_DEBUG=1` | Same as `CAELUM_LOG=debug`: windows, focus, tray, badges, menus, window placement |
-| `CAELUM_FRAMES=1` | Logs how often each bar re-renders |
-| `CAELUM_NO_TRAY=1` | Don't host the system tray (icons stay with Explorer) |
-| `CAELUM_NO_EXPLORER_HOOK=1` | Don't load `caelum_hook.dll` into Explorer |
-| `CAELUM_DEBUG_OPEN=<popout>[:monitor[:x]]` | Opens a popout 3 s after start: `dashboard`, `media-tab`, `perf`, `launcher`, `media`, `volume`, `power`, `performance`, `network`, `settings`, `menu` |
-| `CAELUM_DEBUG_QUERY=<text>[\|actions]` | Pre-fills the launcher (and opens the action panel) |
+| `ZENBAR_LOG=<level>` | How much to log: `error`, `warn`, `info` (default), `debug` or `trace` |
+| `ZENBAR_DEBUG=1` | Same as `ZENBAR_LOG=debug`: windows, focus, tray, badges, menus, window placement |
+| `ZENBAR_FRAMES=1` | Logs how often each bar re-renders |
+| `ZENBAR_NO_TRAY=1` | Don't host the system tray (icons stay with Explorer) |
+| `ZENBAR_NO_EXPLORER_HOOK=1` | Don't load `zenbar_hook.dll` into Explorer |
+| `ZENBAR_DEBUG_OPEN=<popout>[:monitor[:x]]` | Opens a popout 3 s after start: `dashboard`, `media-tab`, `perf`, `launcher`, `media`, `volume`, `power`, `performance`, `network`, `settings`, `menu` |
+| `ZENBAR_DEBUG_QUERY=<text>[\|actions]` | Pre-fills the launcher (and opens the action panel) |
 
 **Scripts in `tools/`**
 
+- `install.ps1` installs, updates or uninstalls zenbar (see
+  [Install](#install) and [Build from source](#build-from-source)).
 - `overlay-test.ps1` creates a test window and sets an overlay badge on it
-  exactly like apps do. Run caelum with `CAELUM_DEBUG=1` and look for
+  exactly like apps do. Run zenbar with `ZENBAR_DEBUG=1` and look for
   `taskband:` lines.
 - `badge-diag.ps1` checks which badge information Windows exposes (run it with
   the native taskbar visible).
 
 **Common problems**
 
-- *The taskbar is gone after a crash*: run `caelum.exe --restore-taskbar`.
-- *Some badges are missing*: make sure `caelum_hook.dll` is next to
-  `caelum.exe`, or restart the app.
+- *The taskbar is gone after a crash*: run `zenbar.exe --restore-taskbar`.
+- *Some badges are missing*: make sure `zenbar_hook.dll` is next to
+  `zenbar.exe`, or restart the app.
 - *The hotkey does nothing*: check `launcher_hotkey`. An invalid one is shown
   at the top of the Settings flyout. A combo another program registered is
   intercepted instead.
-- *My config changes don't apply*: restart caelum (`> restart`). If the file
-  has a mistake, Settings says so and `caelum.log` says where.
-- *Something else is off*: look at `caelum.log`, or run with
-  `CAELUM_LOG=debug` for the details.
+- *My config changes don't apply*: restart zenbar (`> restart`). If the file
+  has a mistake, Settings says so and `zenbar.log` says where.
+- *Something else is off*: look at `zenbar.log`, or run with
+  `ZENBAR_LOG=debug` for the details.
 
 ---
 
@@ -597,8 +681,16 @@ loading, `state.toml`, hotkey parsing, launcher scoring, dock reordering,
 menus, the edge curve, bar geometry, calculator, romaji) and check that this
 README and `config.example.toml` mention every config option.
 
+**The app icon** is drawn in `assets/icon/zenbar.svg`. After changing it,
+regenerate the `.ico` that `build.rs` embeds into zenbar.exe (building needs
+`rc.exe` from the Windows SDK, which comes with Visual Studio's C++ tools):
+
+```powershell
+cargo run --example make-icon
+```
+
 The release build can't be rebuilt while it's running (Windows locks the
-exe). Quit caelum first, or use `cargo run` (a debug build).
+exe). Quit zenbar first, or use `cargo run` (a debug build).
 
 - Contributor and agent rules are in [AGENTS.md](AGENTS.md). In short: every
   new bar element must be registered in `TaskbarElement`, be hideable per

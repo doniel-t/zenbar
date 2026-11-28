@@ -10,23 +10,23 @@ use crate::{logger, ui};
 use gpui::*;
 use std::time::Duration;
 
-/// Starts the shell. `wait_for` is the process id of a previous caelum that
+/// Starts the shell. `wait_for` is the process id of a previous zenbar that
 /// is still shutting down (a restart), 0 if unknown.
 pub fn run(wait_for: Option<u32>) {
     if let Some(pid) = wait_for {
         wait_for_exit(pid);
     }
     if !take_single_instance(wait_for.is_some()) {
-        eprintln!("caelum is already running");
+        eprintln!("zenbar is already running");
         return;
     }
     logger::init();
-    log::info!("caelum {} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("zenbar {} starting", env!("CARGO_PKG_VERSION"));
 
     let (cfg, config_problem) = Config::load();
     let mut problems: Vec<String> = config_problem.into_iter().collect();
     if sys::hotkey::parse(&cfg.launcher_hotkey).is_none() {
-        problems.push(format!("launcher_hotkey \"{}\" isn't a hotkey caelum understands", cfg.launcher_hotkey));
+        problems.push(format!("launcher_hotkey \"{}\" isn't a hotkey zenbar understands", cfg.launcher_hotkey));
     }
     let mut prefs = Prefs::load();
     // only release builds register themselves (a `cargo run` debug build
@@ -76,7 +76,7 @@ pub fn relaunch(cx: &mut App) {
     if let Ok(exe) = std::env::current_exe() {
         let pid = std::process::id().to_string();
         if let Err(e) = std::process::Command::new(exe).args(["--wait-for-instance", &pid]).spawn() {
-            log::error!("could not restart caelum: {e}");
+            log::error!("could not restart zenbar: {e}");
         }
     }
     cx.quit();
@@ -154,7 +154,7 @@ fn start(cx: &mut App, cfg: Config, prefs: Prefs, problems: Vec<String>) {
     if cfg.hide_on_fullscreen {
         hide_bars_behind_fullscreen_apps(cx, &shell);
     }
-    if let Ok(spec) = std::env::var("CAELUM_DEBUG_OPEN") {
+    if let Ok(spec) = std::env::var("ZENBAR_DEBUG_OPEN") {
         debug_open(cx, &shell, spec);
     }
     cx.on_app_quit(|_| async {
@@ -240,7 +240,7 @@ fn open_monitor_windows(
         display_id: display,
         // The overlay's blur is switched per popout at runtime (Cmd::Accent).
         window_background: WindowBackgroundAppearance::Transparent,
-        app_id: Some("caelum".into()),
+        app_id: Some("zenbar".into()),
         ..Default::default()
     };
 
@@ -310,7 +310,7 @@ fn hide_bars_behind_fullscreen_apps(cx: &mut App, shell: &Entity<Shell>) {
     .detach();
 }
 
-/// Debug aid: `CAELUM_DEBUG_OPEN=<popout>[:monitor[:x]]` opens a popout a
+/// Debug aid: `ZENBAR_DEBUG_OPEN=<popout>[:monitor[:x]]` opens a popout a
 /// few seconds after start (for automated testing).
 fn debug_open(cx: &mut App, shell: &Entity<Shell>, spec: String) {
     let shell = shell.clone();

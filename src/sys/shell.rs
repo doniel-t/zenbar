@@ -274,7 +274,7 @@ const APPBAR_OVERLAP_PX: i32 = 2;
 /// so the work area (where maximized windows go) ends at the bar's top.
 ///
 /// The bar never moves, so appbar notifications (`uCallbackMessage`) aren't
-/// handled; monitor changes restart caelum instead.
+/// handled; monitor changes restart zenbar instead.
 pub fn register_appbar(h: Hwnd, height_px: i32, mon: RECT) {
     let height_px = (height_px - APPBAR_OVERLAP_PX).max(1);
     unsafe {
@@ -306,7 +306,7 @@ pub fn unregister_appbar() {
 // ---------------------------------------------------------------------------
 // Native taskbar hiding. The original auto-hide state is written to disk
 // before anything is changed so a crash can always be undone with
-// `caelum --restore-taskbar` (or simply by starting caelum again).
+// `zenbar --restore-taskbar` (or simply by starting zenbar again).
 // ---------------------------------------------------------------------------
 
 fn restore_file() -> std::path::PathBuf {
@@ -331,7 +331,7 @@ fn set_taskbar_state(state: u32) {
     }
 }
 
-/// Explorer's taskbar window (caelum registers its own Shell_TrayWnd for tray icons).
+/// Explorer's taskbar window (zenbar registers its own Shell_TrayWnd for tray icons).
 pub fn explorer_tray() -> Option<HWND> {
     let mine = super::tray::window();
     unsafe {
@@ -414,10 +414,10 @@ pub fn restore_taskbar() {
     }
 }
 
-/// Returns false if another caelum instance is already running.
+/// Returns false if another zenbar instance is already running.
 pub fn single_instance() -> bool {
     unsafe {
-        let _ = CreateMutexW(None, true, w!("Local\\caelum-shell-single-instance"));
+        let _ = CreateMutexW(None, true, w!("Local\\zenbar-shell-single-instance"));
         windows::Win32::Foundation::GetLastError() != windows::Win32::Foundation::ERROR_ALREADY_EXISTS
     }
 }

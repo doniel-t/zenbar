@@ -1,7 +1,7 @@
 //! The shared state every bar and overlay observes (one pair per monitor).
 //!
 //! `Shell` holds what the worker reported (windows, media, stats, …), which
-//! popout is open, and what caelum remembers between runs. Its methods are
+//! popout is open, and what zenbar remembers between runs. Its methods are
 //! split by topic:
 //!
 //! * `apply`: taking in the worker's `Update`s;
@@ -103,7 +103,7 @@ pub struct Shell {
     pub snapshots: std::collections::HashMap<Hwnd, sys::snapshot::Snap>,
     /// Signed-in user, Windows version and profile picture.
     pub profile: sys::profile::Profile,
-    /// What caelum remembers between runs (theme, dock order, per-screen choices…).
+    /// What zenbar remembers between runs (theme, dock order, per-screen choices…).
     prefs: Prefs,
     /// Problems to show the user (a broken config file, an invalid hotkey).
     pub problems: Vec<String>,
@@ -125,7 +125,7 @@ pub struct Shell {
     hover_icon: Option<(Hwnd, usize, f32)>,
     /// All windows of the app being previewed (one card each).
     pub preview_group: Vec<Hwnd>,
-    /// caelum starts when the user signs in (registry Run key).
+    /// zenbar starts when the user signs in (registry Run key).
     pub autostart: bool,
     hover_card: bool,
     hover_gen: u64,

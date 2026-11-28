@@ -131,7 +131,7 @@ impl Worker {
                 self.keyboard.again_in(ms(80));
             }
 
-            // caelum's own windows (moved from here so Win32 never re-enters
+            // zenbar's own windows (moved from here so Win32 never re-enters
             // GPUI's window procedure mid-frame)
             Cmd::SetOwnWindows(v) => self.own = v,
             Cmd::ShowWindow(h, activate) => {

@@ -107,7 +107,7 @@ fn spawn_hook(mods: HOT_KEY_MODIFIERS, vk: u32, fire: fn()) {
     VK.store(vk, Ordering::Relaxed);
     let _ = FIRE.set(fire);
     std::thread::Builder::new()
-        .name("caelum-hotkey".into())
+        .name("zenbar-hotkey".into())
         .spawn(|| unsafe {
             let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
             if SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard), Some(hinst.into()), 0).is_err() {

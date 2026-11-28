@@ -1,4 +1,4 @@
-//! Placing caelum's own windows, and placing them *again* a little later.
+//! Placing zenbar's own windows, and placing them *again* a little later.
 //!
 //! Moving a window onto a monitor with a different DPI makes GPUI apply the
 //! system's suggested (rescaled) rect, and the bar's window region can be

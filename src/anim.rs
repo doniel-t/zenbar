@@ -1,4 +1,4 @@
-//! Spring physics. Everything that moves in caelum moves through a spring:
+//! Spring physics. Everything that moves in zenbar moves through a spring:
 //! they can be interrupted mid-flight and always continue with their current
 //! velocity, which is what makes motion feel fluid instead of "tweened".
 

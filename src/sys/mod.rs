@@ -43,7 +43,7 @@ use shell::Hwnd;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Locks a mutex, also after a thread panicked while holding it. The data
-/// behind caelum's mutexes (icon lists, caches) is still fine then, and a
+/// behind zenbar's mutexes (icon lists, caches) is still fine then, and a
 /// second panic inside a Win32 callback would abort the process.
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -200,7 +200,7 @@ pub enum Cmd {
 /// Weather refresh loop (every 15 minutes, retrying sooner after failures).
 pub fn spawn_weather(updates: flume::Sender<Update>, city: String, lat: f32, lon: f32) {
     std::thread::Builder::new()
-        .name("caelum-weather".into())
+        .name("zenbar-weather".into())
         .spawn(move || {
             loop {
                 let wait = match weather::fetch(&city, lat, lon) {
@@ -229,7 +229,7 @@ pub fn spawn(updates: flume::Sender<Update>, hotkey: String, hide_taskbar: bool)
     {
         let updates = updates.clone();
         std::thread::Builder::new()
-            .name("caelum-apps".into())
+            .name("zenbar-apps".into())
             .spawn(move || {
                 com::init_sta();
                 let _ = updates.send(Update::Pinned(pinned::load()));
@@ -257,7 +257,7 @@ pub fn spawn(updates: flume::Sender<Update>, hotkey: String, hide_taskbar: bool)
         snapshots: snapshot::spawn(updates.clone()),
     };
     std::thread::Builder::new()
-        .name("caelum-worker".into())
+        .name("zenbar-worker".into())
         .spawn(move || {
             com::init_mta();
             worker::run(updates, cmd_rx, os_rx, hide_taskbar, services);

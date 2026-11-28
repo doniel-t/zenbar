@@ -1,9 +1,9 @@
 ﻿<#
-  overlay-test.ps1 — does caelum receive taskbar overlay badges?
+  overlay-test.ps1 — does zenbar receive taskbar overlay badges?
 
   Creates a test window and drives ITaskbarList3 exactly like apps do
   (SetOverlayIcon with a description, progress), then removes the badge.
-  Run caelum with CAELUM_DEBUG=1 and stderr redirected, then check its log
+  Run zenbar with ZENBAR_DEBUG=1 and stderr redirected, then check its log
   for "taskband:" lines.
 #>
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -43,7 +43,7 @@ public static class TaskbarTest {
 '@
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "caelum overlay test"
+$form.Text = "zenbar overlay test"
 $form.ShowInTaskbar = $true
 $form.StartPosition = 'Manual'
 $form.Location = New-Object System.Drawing.Point(-30000, -30000)

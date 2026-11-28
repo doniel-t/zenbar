@@ -150,7 +150,7 @@ fn banner_h(problems: usize) -> f32 {
     if problems == 0 { 0.0 } else { 2.0 * PROBLEM_PAD + problems as f32 * PROBLEM_ROW + CARD_GAP }
 }
 
-/// Problems caelum wants you to know about, e.g. a config file it couldn't read.
+/// Problems zenbar wants you to know about, e.g. a config file it couldn't read.
 fn problems_banner(problems: &[String]) -> Div {
     div()
         .flex_none()

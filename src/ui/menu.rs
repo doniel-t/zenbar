@@ -1,4 +1,4 @@
-//! Right-click menus drawn in caelum's own style: they grow out of the bar
+//! Right-click menus drawn in zenbar's own style: they grow out of the bar
 //! at the click position like every other popout.
 
 use super::overlay::Overlay;

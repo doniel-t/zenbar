@@ -286,7 +286,7 @@ impl JumpEntry {
     }
 }
 
-/// Pin an executable to the (caelum + Windows) taskbar pinned folder.
+/// Pin an executable to the (zenbar + Windows) taskbar pinned folder.
 pub fn pin(exe: &str, name: &str) -> bool {
     unsafe {
         let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else { return false };

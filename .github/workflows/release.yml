@@ -1,0 +1,53 @@
+# Publishes a GitHub release when a version tag is pushed:
+#
+#   git tag v0.1.0
+#   git push origin v0.1.0
+#
+# The release carries zenbar-windows-x64.zip (zenbar.exe, zenbar_hook.dll,
+# install.ps1, README, example config) and install.ps1 on its own, so
+#   irm https://github.com/<owner>/<repo>/releases/latest/download/install.ps1 | iex
+# installs the newest version.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check the tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }} doesn't match Cargo.toml version $version" }
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build --release --workspace
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/zenbar.exe, target/release/zenbar_hook.dll, tools/install.ps1, README.md, config.example.toml dist/
+          Compress-Archive dist/* zenbar-windows-x64.zip
+          Copy-Item tools/install.ps1 install.ps1
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            zenbar-windows-x64.zip
+            install.ps1

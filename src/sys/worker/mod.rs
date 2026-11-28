@@ -72,7 +72,7 @@ struct Worker {
     updates: flume::Sender<Update>,
     services: Services,
     hide_taskbar: bool,
-    /// caelum's own windows (never listed, never "active").
+    /// zenbar's own windows (never listed, never "active").
     own: Vec<Hwnd>,
     placements: placement::Placements,
     ime: ime::Ime,
@@ -214,7 +214,7 @@ impl Worker {
         self.update_fullscreen();
     }
 
-    /// Tells the UI about a new foreground window (never one of caelum's own).
+    /// Tells the UI about a new foreground window (never one of zenbar's own).
     fn update_active(&mut self) {
         let fg = windows_list::foreground();
         if fg != 0 && !self.own.contains(&fg) && fg != self.active {
@@ -314,7 +314,7 @@ impl Worker {
         self.windows.again_in(Duration::from_secs(2));
         let list = self.tracker.list(&self.own);
         if !self.requested_overlays && !self.own.is_empty() {
-            // apps re-send badges they set before caelum started
+            // apps re-send badges they set before zenbar started
             self.requested_overlays = true;
             taskband::request_existing(&list.iter().map(|w| w.hwnd).collect::<Vec<_>>());
         }

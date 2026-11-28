@@ -130,7 +130,7 @@ fn is_blank(img: &image::RgbaImage) -> bool {
 pub fn spawn(updates: flume::Sender<super::Update>) -> flume::Sender<Request> {
     let (tx, rx) = flume::unbounded::<Request>();
     std::thread::Builder::new()
-        .name("caelum-snapshot".into())
+        .name("zenbar-snapshot".into())
         .spawn(move || {
             while let Ok(first) = rx.recv() {
                 // coalesce bursts: one capture per window

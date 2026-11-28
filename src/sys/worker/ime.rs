@@ -1,7 +1,7 @@
 //! Switching the Japanese IME between A and あ from the Settings flyout.
 //!
 //! The IME state belongs to the *focused* app, and while you click the
-//! flyout, caelum has the focus. So a request waits until an app is focused
+//! flyout, zenbar has the focus. So a request waits until an app is focused
 //! again (right away if one already is), then a moment longer for the focus
 //! change to settle, and is dropped if nothing gets focus for two minutes.
 
@@ -14,7 +14,7 @@ const GIVE_UP: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub struct Ime {
-    /// The state caelum last asked for (shown by the keyboard card).
+    /// The state zenbar last asked for (shown by the keyboard card).
     pub on: bool,
     /// A request waiting for an app to have focus, and when it was made.
     pending: Option<(bool, Instant)>,
@@ -58,7 +58,7 @@ impl Ime {
         self.fire_at = None;
         let Some((on, _)) = self.pending else { return };
         if keyboard::foreground_is(own) {
-            return; // focus came back to caelum before it fired: wait for the next app
+            return; // focus came back to zenbar before it fired: wait for the next app
         }
         self.pending = None;
         if keyboard::is_japanese(keyboard::current()) {

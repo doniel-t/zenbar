@@ -43,7 +43,7 @@ pub struct Keyboard {
     pub langs: Vec<InputLang>,
     /// HKL of the active input language.
     pub current: isize,
-    /// Japanese IME on (あ) / off (A), as last set from caelum. Windows offers
+    /// Japanese IME on (あ) / off (A), as last set from zenbar. Windows offers
     /// no way to read another app's IME state, so this is what we asked for.
     pub ime_on: bool,
 }

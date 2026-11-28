@@ -76,8 +76,8 @@ unsafe extern "system" fn hook_wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 /// display changes, Explorer restarts).
 fn create_hook_window() {
     let Some(h) = super::window::create(super::window::Spec {
-        class: windows::core::w!("caelum-shellhook"),
-        title: windows::core::w!("caelum shell hook"),
+        class: windows::core::w!("zenbar-shellhook"),
+        title: windows::core::w!("zenbar shell hook"),
         wndproc: Some(hook_wndproc),
         ex_style: WS_EX_TOOLWINDOW,
         style: WS_POPUP,
@@ -127,7 +127,7 @@ pub fn spawn(tx: flume::Sender<OsEvent>, updates: flume::Sender<super::Update>, 
     let _ = SINK.set(tx);
     let _ = HOTKEY.set(updates);
     std::thread::Builder::new()
-        .name("caelum-events".into())
+        .name("zenbar-events".into())
         .spawn(move || unsafe {
             create_hook_window();
             TASKBAR_CREATED.store(
@@ -136,7 +136,7 @@ pub fn spawn(tx: flume::Sender<OsEvent>, updates: flume::Sender<super::Update>, 
             );
             if let Some(tx) = SINK.get() {
                 super::taskband::create(tx.clone());
-                if std::env::var_os("CAELUM_NO_TRAY").is_none() {
+                if std::env::var_os("ZENBAR_NO_TRAY").is_none() {
                     super::tray::create(tx.clone());
                 }
             }

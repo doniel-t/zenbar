@@ -1,4 +1,4 @@
-//! Creating caelum's own invisible Win32 windows (shell hook, tray host,
+//! Creating zenbar's own invisible Win32 windows (shell hook, tray host,
 //! badge receiver). They only exist to receive messages, on the thread that
 //! creates them, which must run a message loop.
 

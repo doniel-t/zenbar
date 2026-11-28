@@ -263,8 +263,8 @@ impl Overlay {
                 Command::Open(Popout::Network),
             ),
             (
-                "caelum",
-                "Open caelum settings".into(),
+                "zenbar",
+                "Open zenbar settings".into(),
                 "preferences taskbar config tray",
                 ic::SETTINGS,
                 Command::Open(Popout::Settings),
@@ -327,14 +327,14 @@ impl Overlay {
         }
         all.extend([
             (
-                "caelum",
+                "zenbar",
                 "Toggle translucent bar on this screen".to_string(),
                 "transparent blur bar",
                 ic::THEME,
                 Command::ToggleTranslucent,
             ),
-            ("caelum", "Restart caelum".into(), "reload relaunch", ic::RESTART, Command::RestartCaelum),
-            ("caelum", "Quit caelum".into(), "exit close stop", ic::CLOSE, Command::QuitCaelum),
+            ("zenbar", "Restart zenbar".into(), "reload relaunch", ic::RESTART, Command::RestartZenbar),
+            ("zenbar", "Quit zenbar".into(), "exit close stop", ic::CLOSE, Command::QuitZenbar),
         ]);
 
         let current_theme = theme::current();
@@ -364,14 +364,14 @@ impl Overlay {
         let mut out: Vec<Item> = scored.into_iter().map(|(_, _, i)| i).collect();
         out.extend(
             [
-                ("Open caelum's config folder", crate::config::dir()),
+                ("Open zenbar's config folder", crate::config::dir()),
                 ("Edit config.toml", crate::config::dir().join("config.toml")),
             ]
             .into_iter()
             .filter(|(title, _)| q.is_empty() || best(q, title, "folder files config settings").is_some())
             .map(|(title, path)| Item {
                 title: title.into(),
-                subtitle: "caelum".into(),
+                subtitle: "zenbar".into(),
                 glyph: Glyph::Icon(if title.starts_with("Edit") { ic::EDIT } else { ic::FOLDER }),
                 action: Action::Open(path.to_string_lossy().into_owned()),
                 usage_key: None,

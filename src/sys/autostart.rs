@@ -1,9 +1,9 @@
-//! Start caelum when the user signs in to Windows: a `caelum` value under
+//! Start zenbar when the user signs in to Windows: a `zenbar` value under
 //! `HKCU\...\CurrentVersion\Run` pointing at the running executable.
 //!
 //! Task Manager's Startup tab can switch the entry off without removing it
 //! (`Explorer\StartupApproved\Run`, first byte odd = disabled), so that is
-//! read too, and cleared when caelum switches autostart on again.
+//! read too, and cleared when zenbar switches autostart on again.
 
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
@@ -12,18 +12,20 @@ use windows::core::{PCWSTR, w};
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
-const NAME: PCWSTR = w!("caelum");
+const NAME: PCWSTR = w!("zenbar");
+/// The entry's name before the rename (moved over once).
+const OLD_NAME: PCWSTR = w!("caelum");
 
-/// The command line stored in the Run key, if any.
-fn run_value() -> Option<String> {
+/// The command line stored in the Run key under `name`, if any.
+fn run_value(name: PCWSTR) -> Option<String> {
     unsafe {
         let mut len: u32 = 0;
-        RegGetValueW(HKEY_CURRENT_USER, RUN, NAME, RRF_RT_REG_SZ, None, None, Some(&mut len)).ok().ok()?;
+        RegGetValueW(HKEY_CURRENT_USER, RUN, name, RRF_RT_REG_SZ, None, None, Some(&mut len)).ok().ok()?;
         let mut buf = vec![0u16; (len as usize).div_ceil(2)];
         RegGetValueW(
             HKEY_CURRENT_USER,
             RUN,
-            NAME,
+            name,
             RRF_RT_REG_SZ,
             None,
             Some(buf.as_mut_ptr() as *mut _),
@@ -36,15 +38,15 @@ fn run_value() -> Option<String> {
     }
 }
 
-/// Switched off in Task Manager's Startup tab.
-fn disabled_in_task_manager() -> bool {
+/// The entry `name` is switched off in Task Manager's Startup tab.
+fn disabled_in_task_manager(name: PCWSTR) -> bool {
     unsafe {
         let mut buf = [0u8; 12];
         let mut len = buf.len() as u32;
         let ok = RegGetValueW(
             HKEY_CURRENT_USER,
             APPROVED,
-            NAME,
+            name,
             RRF_RT_REG_BINARY,
             None,
             Some(buf.as_mut_ptr() as *mut _),
@@ -60,9 +62,9 @@ fn command() -> Option<String> {
     Some(format!("\"{}\"", exe.display()))
 }
 
-/// Whether caelum starts when the user signs in.
+/// Whether zenbar starts when the user signs in.
 pub fn is_enabled() -> bool {
-    run_value().is_some() && !disabled_in_task_manager()
+    run_value(NAME).is_some() && !disabled_in_task_manager(NAME)
 }
 
 /// Turn starting at sign-in on (for the running executable) or off.
@@ -93,13 +95,23 @@ pub fn set(enabled: bool) {
 /// after that the user's choice (Settings) stands, and an existing entry is
 /// pointed at this executable in case it moved.
 pub fn sync_on_launch(first_run: bool) {
+    // zenbar used to be called caelum: its entry moves to the new name, on or off as it was
+    if run_value(OLD_NAME).is_some() {
+        let was_on = !disabled_in_task_manager(OLD_NAME);
+        unsafe {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, OLD_NAME);
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, OLD_NAME);
+        }
+        set(was_on);
+        return;
+    }
     if first_run {
         set(true);
         return;
     }
-    if let Some(current) = run_value()
+    if let Some(current) = run_value(NAME)
         && Some(current) != command()
-        && !disabled_in_task_manager()
+        && !disabled_in_task_manager(NAME)
     {
         set(true);
     }

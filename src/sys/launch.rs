@@ -2,7 +2,7 @@
 //!
 //! `ShellExecute` may hand the job to shell extensions that need a
 //! single-threaded COM apartment, so every launch runs on one long-lived STA
-//! thread (`caelum-launch`). Callers never wait for it.
+//! thread (`zenbar-launch`). Callers never wait for it.
 
 use std::os::windows::process::CommandExt;
 use std::sync::OnceLock;
@@ -20,7 +20,7 @@ fn jobs() -> &'static flume::Sender<Job> {
     JOBS.get_or_init(|| {
         let (tx, rx) = flume::unbounded::<Job>();
         std::thread::Builder::new()
-            .name("caelum-launch".into())
+            .name("zenbar-launch".into())
             .spawn(move || {
                 super::com::init_sta();
                 for job in rx.iter() {

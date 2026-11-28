@@ -163,7 +163,7 @@ impl Overlay {
             }
         }
         let start = items.len();
-        for m in Mode::EXTRA {
+        for m in Mode::EXTRA.into_iter().filter(|m| m.available(s)) {
             items.push(Item {
                 title: m.label().into(),
                 subtitle: m.prefix().into(),

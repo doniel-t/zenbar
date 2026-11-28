@@ -1,12 +1,12 @@
 [package]
-name = "caelum"
+name = "zenbar"
 version = "0.1.0"
 edition = "2024"
 description = "A smooth, animated dark desktop shell (bottom bar + popouts) for Windows 11, built with GPUI"
 
 [workspace]
-# hook: the DLL caelum loads into Explorer's taskbar thread (overlay badges);
-# built next to caelum.exe by a plain `cargo build` / `cargo run`
+# hook: the DLL zenbar loads into Explorer's taskbar thread (overlay badges);
+# built next to zenbar.exe by a plain `cargo build` / `cargo run`
 members = [".", "hook"]
 default-members = [".", "hook"]
 
@@ -23,6 +23,9 @@ serde_json = "1"
 smallvec = "1"
 toml = "0.8"
 toml_edit = "0.22"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies.windows]
 version = "0.61"

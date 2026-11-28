@@ -46,7 +46,7 @@ pub struct FileHit {
 pub fn spawn(updates: flume::Sender<Update>) -> flume::Sender<String> {
     let (tx, rx) = flume::unbounded::<String>();
     std::thread::Builder::new()
-        .name("caelum-files".into())
+        .name("zenbar-files".into())
         .spawn(move || {
             super::com::init_sta();
             let mut icons: HashMap<String, Option<Arc<RenderImage>>> = HashMap::new();
@@ -185,7 +185,7 @@ fn take_pwstr(p: windows::core::PWSTR) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// Needs the Windows Search index: `cargo test --bin caelum files -- --ignored --nocapture`
+    /// Needs the Windows Search index: `cargo test --bin zenbar files -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn index_search() {

@@ -1,8 +1,8 @@
 [package]
-name = "caelum-hook"
+name = "zenbar-hook"
 version = "0.1.0"
 edition = "2024"
-description = "Loaded into Explorer's taskbar thread: forwards overlay badges sent to Explorer's taskband to caelum"
+description = "Loaded into Explorer's taskbar thread: forwards overlay badges sent to Explorer's taskband to zenbar"
 
 [lib]
 crate-type = ["cdylib"]

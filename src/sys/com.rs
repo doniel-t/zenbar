@@ -1,4 +1,4 @@
-//! COM set-up for caelum's threads. Every thread that uses COM calls one of
+//! COM set-up for zenbar's threads. Every thread that uses COM calls one of
 //! these once, before anything else.
 
 use windows::Win32::System::Com::{

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- zenbar's app icon ("1h · Pink on midnight" from the icon design canvas):
+       a rounded pink Z on a near-black rounded square with clouds of blue dots.
+       After editing, regenerate zenbar.ico with the make-icon example (see examples/make-icon.rs). -->
+  <defs>
+    <clipPath id="tile">
+      <rect x="0" y="0" width="256" height="256" rx="48"/>
+    </clipPath>
+    <!-- two interleaved dot grids: a light one over the clouds, a second one in their cores -->
+    <pattern id="lattice-a" width="3" height="3" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="1.5" height="1.5" fill="#12107a"/>
+    </pattern>
+    <pattern id="lattice-b" width="3" height="3" patternUnits="userSpaceOnUse">
+      <rect x="1.5" y="1.5" width="1.5" height="1.5" fill="#1900ed"/>
+    </pattern>
+    <!-- the clouds: fractal noise, stretched, cut into on/off at two levels -->
+    <filter id="clouds-wide" x="0" y="0" width="256" height="256" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="3" seed="9" result="noise"/>
+      <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="grey"/>
+      <feComponentTransfer in="grey" result="stretched">
+        <feFuncR type="linear" slope="3" intercept="-1"/>
+        <feFuncG type="linear" slope="3" intercept="-1"/>
+        <feFuncB type="linear" slope="3" intercept="-1"/>
+      </feComponentTransfer>
+      <feComponentTransfer in="stretched">
+        <feFuncR type="discrete" tableValues="0 0 1 1 1"/>
+        <feFuncG type="discrete" tableValues="0 0 1 1 1"/>
+        <feFuncB type="discrete" tableValues="0 0 1 1 1"/>
+      </feComponentTransfer>
+    </filter>
+    <filter id="clouds-core" x="0" y="0" width="256" height="256" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="3" seed="9" result="noise"/>
+      <feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="grey"/>
+      <feComponentTransfer in="grey" result="stretched">
+        <feFuncR type="linear" slope="3" intercept="-1"/>
+        <feFuncG type="linear" slope="3" intercept="-1"/>
+        <feFuncB type="linear" slope="3" intercept="-1"/>
+      </feComponentTransfer>
+      <feComponentTransfer in="stretched">
+        <feFuncR type="discrete" tableValues="0 0 0 1 1"/>
+        <feFuncG type="discrete" tableValues="0 0 0 1 1"/>
+        <feFuncB type="discrete" tableValues="0 0 0 1 1"/>
+      </feComponentTransfer>
+    </filter>
+    <mask id="wide">
+      <rect x="0" y="0" width="256" height="256" fill="#ffffff" filter="url(#clouds-wide)"/>
+    </mask>
+    <mask id="core">
+      <rect x="0" y="0" width="256" height="256" fill="#ffffff" filter="url(#clouds-core)"/>
+    </mask>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="0" y="0" width="256" height="256" fill="#07080b"/>
+    <rect x="0" y="0" width="256" height="256" fill="url(#lattice-a)" mask="url(#wide)"/>
+    <rect x="0" y="0" width="256" height="256" fill="url(#lattice-b)" mask="url(#core)"/>
+  </g>
+  <path d="M78 72H178L78 184H178" fill="none" stroke="#f6a7e4" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

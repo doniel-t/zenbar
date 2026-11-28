@@ -2,7 +2,7 @@
 //! favourite apps and folders. Typing searches apps, open windows, files,
 //! settings pages and does math, all in one ranked list. Prefixes switch modes:
 //!
-//! * `>` caelum's own commands (popouts, power, media, themes, desktops, …)
+//! * `>` zenbar's own commands (popouts, power, media, themes, desktops, …)
 //! * `:r` reaction images, as a gallery (Enter copies the image)
 //! * `:c` the Windows clipboard history
 //! * `:j` Japanese: DeepL translation, romaji → kana, and a Jisho dictionary lookup
@@ -76,7 +76,7 @@ impl Mode {
     pub fn placeholder(self) -> &'static str {
         match self {
             Mode::Search => PLACEHOLDER,
-            Mode::Commands => "Search caelum commands",
+            Mode::Commands => "Search zenbar commands",
             Mode::Reactions => "Search reaction images",
             Mode::Clipboard => "Search the clipboard history",
             Mode::Japanese => "Look up a word (English, romaji or Japanese)",
@@ -90,6 +90,14 @@ impl Mode {
             Mode::Reactions => ic::PHOTO,
             Mode::Clipboard => ic::PASTE,
             Mode::Japanese => ic::CHARACTERS,
+        }
+    }
+
+    /// Whether this mode can be used: `:r` needs `reaction_dir` in the config.
+    pub fn available(self, s: &Shell) -> bool {
+        match self {
+            Mode::Reactions => !s.cfg.reaction_dir.trim().is_empty(),
+            _ => true,
         }
     }
 
@@ -300,7 +308,7 @@ pub(crate) fn acts(item: &Item) -> Vec<(Act, &'static str, &'static str, &'stati
     }
 }
 
-/// caelum's own features, for `>` mode.
+/// zenbar's own features, for `>` mode.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Command {
     Open(Popout),
@@ -313,8 +321,8 @@ pub(crate) enum Command {
     Language(isize),
     Ime { hkl: isize, on: bool },
     ToggleTranslucent,
-    RestartCaelum,
-    QuitCaelum,
+    RestartZenbar,
+    QuitZenbar,
 }
 
 impl Overlay {
@@ -357,7 +365,7 @@ impl Overlay {
             Mode::Commands => {
                 let mut items = self.command_results(s, q);
                 // the other modes are commands too
-                for m in [Mode::Reactions, Mode::Clipboard, Mode::Japanese] {
+                for m in [Mode::Reactions, Mode::Clipboard, Mode::Japanese].into_iter().filter(|m| m.available(s)) {
                     let title = format!("{} ({})", m.label(), m.prefix());
                     if q.is_empty() || best(q, &title, "mode search images history dictionary kana").is_some() {
                         items.push(Item {
@@ -398,6 +406,7 @@ impl Overlay {
 
     /// Switch mode, with `text` in the field.
     pub(crate) fn set_mode(&mut self, mode: Mode, text: &str, cx: &mut Context<Self>) {
+        let mode = if mode.available(self.shell.read(cx)) { mode } else { Mode::Search };
         self.launcher.mode = mode;
         self.launcher.actions = None;
         self.launcher.field.update(cx, |f, cx| {
@@ -432,6 +441,7 @@ impl Overlay {
                 let text = self.launcher.field.read(cx).text().to_string();
                 if self.launcher.mode == Mode::Search
                     && let Some((mode, rest)) = Mode::detect(&text)
+                    && mode.available(self.shell.read(cx))
                 {
                     let rest = rest.to_string();
                     self.set_mode(mode, &rest, cx);
@@ -465,8 +475,8 @@ impl Overlay {
             f.reset(cx);
             f.set_placeholder(PLACEHOLDER);
         });
-        // debug aid (with CAELUM_DEBUG_OPEN=launcher): start with this typed
-        if let Ok(q) = std::env::var("CAELUM_DEBUG_QUERY") {
+        // debug aid (with ZENBAR_DEBUG_OPEN=launcher): start with this typed
+        if let Ok(q) = std::env::var("ZENBAR_DEBUG_QUERY") {
             // a trailing "|actions" opens the action panel too
             let (q, panel) = match q.strip_suffix("|actions") {
                 Some(q) => (q.to_string(), true),

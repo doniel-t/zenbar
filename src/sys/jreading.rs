@@ -57,7 +57,7 @@ pub fn words(text: &str) -> Option<Vec<(String, String)>> {
 
 #[cfg(test)]
 mod tests {
-    /// Needs the Japanese IME: `cargo test --release --bin caelum jreading -- --ignored --nocapture`
+    /// Needs the Japanese IME: `cargo test --release --bin zenbar jreading -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn jreading_probe() {

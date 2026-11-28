@@ -1,6 +1,6 @@
-//! What caelum remembers between runs, in `state.toml` in the data folder.
+//! What zenbar remembers between runs, in `state.toml` in the data folder.
 //!
-//! Unlike `config.toml` this file is written by caelum (theme, dock order,
+//! Unlike `config.toml` this file is written by zenbar (theme, dock order,
 //! launch counts, per-screen choices) and isn't meant to be edited by hand.
 //! Saving happens on a background thread, atomically, so the UI never waits
 //! on the disk and a crash never leaves half a file.
@@ -159,7 +159,7 @@ fn writer() -> &'static flume::Sender<String> {
     WRITER.get_or_init(|| {
         let (tx, rx) = flume::unbounded::<String>();
         std::thread::Builder::new()
-            .name("caelum-prefs".into())
+            .name("zenbar-prefs".into())
             .spawn(move || {
                 while let Ok(mut text) = rx.recv() {
                     // a burst of changes: only the last state matters

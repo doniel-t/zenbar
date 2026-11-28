@@ -1,9 +1,9 @@
 //! System tray host: apps' notification-area icons (Shell_NotifyIcon), shown
-//! in caelum's tray popout, without touching Explorer.
+//! in zenbar's tray popout, without touching Explorer.
 //!
 //! Shell_NotifyIcon sends WM_COPYDATA to the first `Shell_TrayWnd` window in
 //! z-order. Like ManagedShell (Cairo / RetroBar), we register our own
-//! topmost `Shell_TrayWnd` while caelum runs, then broadcast
+//! topmost `Shell_TrayWnd` while zenbar runs, then broadcast
 //! `TaskbarCreated`, which makes running apps add their icons again — now to
 //! us. Appbar messages are forwarded to Explorer's taskbar window.
 //! On exit our window goes

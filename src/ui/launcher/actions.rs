@@ -1,4 +1,4 @@
-//! Running a result: opening it, its Tab actions, and caelum's own commands.
+//! Running a result: opening it, its Tab actions, and zenbar's own commands.
 
 use super::*;
 
@@ -80,11 +80,11 @@ impl Overlay {
                 });
                 return;
             }
-            Command::RestartCaelum => {
+            Command::RestartZenbar => {
                 crate::app::relaunch(cx);
                 return;
             }
-            Command::QuitCaelum => {
+            Command::QuitZenbar => {
                 cx.quit();
                 return;
             }
@@ -101,7 +101,7 @@ impl Overlay {
             Command::Language(hkl) => s.set_keyboard_layout(hkl, cx),
             Command::Ime { hkl, on } => s.set_ime(hkl, on, cx),
             Command::ToggleTranslucent => s.toggle_translucent(monitor, cx),
-            Command::Open(_) | Command::RestartCaelum | Command::QuitCaelum => {}
+            Command::Open(_) | Command::RestartZenbar | Command::QuitZenbar => {}
         });
     }
 }

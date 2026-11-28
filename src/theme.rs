@@ -67,7 +67,8 @@ impl Theme {
     }
 }
 
-static CURRENT: AtomicU8 = AtomicU8::new(Theme::Default as u8);
+/// The active theme; Retro until the user picks another.
+static CURRENT: AtomicU8 = AtomicU8::new(Theme::Retro as u8);
 
 // ------------------------------------------------------------ style tokens
 // Retro restyles the UI like the portfolio: sharp corners, Geist Mono text

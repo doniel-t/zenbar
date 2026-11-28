@@ -1,7 +1,7 @@
-//! Icon theme for caelum's own taskbar (pinned + open apps only — the apps'
+//! Icon theme for zenbar's own taskbar (pinned + open apps only — the apps'
 //! real icons elsewhere in Windows are never touched).
 //!
-//! Looks in `%USERPROFILE%\.config\caelum\icons\`:
+//! Looks in `%USERPROFILE%\.config\zenbar\icons\`:
 //! 1. `<app>.svg` / `<app>.png` — your own overrides (by exe name);
 //! 2. `papirus\Papirus\64x64\apps\` — the Papirus icon theme (GPL-3.0),
 //!    matched by exe name, app name and a few Windows aliases.

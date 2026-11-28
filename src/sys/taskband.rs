@@ -5,7 +5,7 @@
 //!
 //! An app's in-process ITaskbarList implementation finds the taskbar by the
 //! `TaskbandHWND` window property on `Shell_TrayWnd` and sends it private
-//! messages. We point that property at our own hidden window while caelum
+//! messages. We point that property at our own hidden window while zenbar
 //! runs (the original value is restored on exit), and receive:
 //!
 //! | message      | meaning                    | wParam      | lParam                         |
@@ -20,11 +20,11 @@
 //! Windows 11 build with tools/overlay-test.ps1.
 //!
 //! An ITaskbarList resolves TaskbandHWND once, in `HrInit`, and only looks
-//! again after that window is destroyed. So a caelum restart heals itself,
-//! but apps that bound to Explorer before caelum started (Discord at logon,
+//! again after that window is destroyed. So a zenbar restart heals itself,
+//! but apps that bound to Explorer before zenbar started (Discord at logon,
 //! via Electron's per-window TaskbarHost) keep sending to Explorer's hidden
-//! `MSTaskSwWClass`. For those, caelum hooks Explorer's taskbar thread with
-//! `caelum_hook.dll` (the `hook/` crate), which forwards the same two
+//! `MSTaskSwWClass`. For those, zenbar hooks Explorer's taskbar thread with
+//! `zenbar_hook.dll` (the `hook/` crate), which forwards the same two
 //! messages here as WM_APP + 79 / + 85.
 
 use super::events::OsEvent;
@@ -49,7 +49,7 @@ static SINK: OnceLock<flume::Sender<OsEvent>> = OnceLock::new();
 static RECEIVER: AtomicIsize = AtomicIsize::new(0);
 /// TaskbandHWND before we took it over (restored on exit).
 static ORIGINAL: AtomicIsize = AtomicIsize::new(0);
-/// caelum_hook.dll, loaded into this process once (0 = not found).
+/// zenbar_hook.dll, loaded into this process once (0 = not found).
 static HOOK_MODULE: OnceLock<isize> = OnceLock::new();
 /// Explorer's taskband thread we hooked, and its two hooks (0 = none).
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -131,7 +131,7 @@ pub fn claim() {
         return;
     }
     unsafe {
-        // apps look it up on the first Shell_TrayWnd: ours while caelum hosts the tray
+        // apps look it up on the first Shell_TrayWnd: ours while zenbar hosts the tray
         let mine = super::tray::window();
         if mine != 0 {
             let _ = SetPropW(HWND(mine as *mut _), w!("TaskbandHWND"), Some(HANDLE(me as *mut _)));
@@ -139,7 +139,7 @@ pub fn claim() {
         let Some(tray) = super::shell::explorer_tray() else { return };
         let current = GetPropW(tray, w!("TaskbandHWND")).0 as isize;
         if current != me {
-            // remember Explorer's receiver (not a stale one from a crashed caelum)
+            // remember Explorer's receiver (not a stale one from a crashed zenbar)
             if current != 0 && IsWindow(Some(HWND(current as *mut _))).as_bool() {
                 ORIGINAL.store(current, Ordering::Relaxed);
             }
@@ -158,14 +158,14 @@ fn explorer_taskband(tray: HWND) -> Option<HWND> {
     }
 }
 
-/// caelum_hook.dll from next to caelum.exe (cargo builds both into one folder).
+/// zenbar_hook.dll from next to zenbar.exe (cargo builds both into one folder).
 fn hook_module() -> Option<HMODULE> {
     let m = *HOOK_MODULE.get_or_init(|| {
-        let path = std::env::current_exe().ok().map(|p| p.with_file_name("caelum_hook.dll"));
+        let path = std::env::current_exe().ok().map(|p| p.with_file_name("zenbar_hook.dll"));
         let loaded = path.as_ref().and_then(|p| unsafe { LoadLibraryW(&HSTRING::from(p.as_os_str())).ok() });
         if loaded.is_none() {
             log::warn!(
-                "no caelum_hook.dll next to caelum.exe ({path:?}): badges of apps started before caelum are missed"
+                "no zenbar_hook.dll next to zenbar.exe ({path:?}): badges of apps started before zenbar are missed"
             );
         }
         loaded.map(|m| m.0 as isize).unwrap_or(0)
@@ -174,10 +174,10 @@ fn hook_module() -> Option<HMODULE> {
 }
 
 /// Hooks the thread of Explorer's taskband, so badges that apps bound to it
-/// before caelum started reach us too (again after Explorer restarts). The
+/// before zenbar started reach us too (again after Explorer restarts). The
 /// hooks belong to the calling thread: call from the long-lived events thread.
 fn hook_explorer() {
-    if std::env::var_os("CAELUM_NO_EXPLORER_HOOK").is_some() {
+    if std::env::var_os("ZENBAR_NO_EXPLORER_HOOK").is_some() {
         return;
     }
     let Some(sw) = super::shell::explorer_tray().and_then(explorer_taskband) else { return };
@@ -189,9 +189,9 @@ fn hook_explorer() {
     let Some(module) = hook_module() else { return };
     unsafe {
         let (Some(call), Some(get)) =
-            (GetProcAddress(module, s!("caelum_callwndproc")), GetProcAddress(module, s!("caelum_getmsgproc")))
+            (GetProcAddress(module, s!("zenbar_callwndproc")), GetProcAddress(module, s!("zenbar_getmsgproc")))
         else {
-            log::warn!("caelum_hook.dll lacks its hook procedures");
+            log::warn!("zenbar_hook.dll lacks its hook procedures");
             return;
         };
         type Proc = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;
@@ -263,8 +263,8 @@ pub fn request_existing(windows: &[Hwnd]) {
 pub fn create(sink: flume::Sender<OsEvent>) {
     let _ = SINK.set(sink);
     let receiver = super::window::create(super::window::Spec {
-        class: w!("caelum-taskband"),
-        title: w!("caelum taskband"),
+        class: w!("zenbar-taskband"),
+        title: w!("zenbar taskband"),
         wndproc: Some(receiver_proc),
         ex_style: WS_EX_TOOLWINDOW,
         style: WS_POPUP,

@@ -27,7 +27,7 @@ pub fn is_active() -> bool {
 
 pub fn spawn() {
     std::thread::Builder::new()
-        .name("caelum-audio".into())
+        .name("zenbar-audio".into())
         .spawn(|| unsafe {
             super::com::init_mta();
             loop {

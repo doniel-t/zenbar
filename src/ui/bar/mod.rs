@@ -285,9 +285,9 @@ impl Bar {
     // ------------------------------------------------------------------ parts
 }
 
-/// `CAELUM_FRAMES=1`: log how often each bar renders (read once).
+/// `ZENBAR_FRAMES=1`: log how often each bar renders (read once).
 static COUNT_FRAMES: std::sync::LazyLock<bool> =
-    std::sync::LazyLock::new(|| std::env::var_os("CAELUM_FRAMES").is_some());
+    std::sync::LazyLock::new(|| std::env::var_os("ZENBAR_FRAMES").is_some());
 
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

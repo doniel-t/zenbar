@@ -204,7 +204,7 @@ impl Shell {
 
 /// Frees an image's GPU texture. gpui keeps every image it has drawn until
 /// told otherwise, so images that are replaced (tray icons, badges,
-/// snapshots) must be released or memory grows for as long as caelum runs.
+/// snapshots) must be released or memory grows for as long as zenbar runs.
 pub(super) fn release(cx: &mut Context<Shell>, image: Option<Arc<RenderImage>>) {
     if let Some(image) = image {
         cx.drop_image(image, None);

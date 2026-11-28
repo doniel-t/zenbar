@@ -1,6 +1,6 @@
-# caelum code improvement plan
+# zenbar code improvement plan
 
-**Goal:** keep every feature exactly as it is, and turn caelum into a clean,
+**Goal:** keep every feature exactly as it is, and turn zenbar into a clean,
 idiomatic Rust project that someone new can read top to bottom.
 
 **Priority:** simple, clean, easy to understand code. When two options work,
@@ -12,7 +12,7 @@ phases. Every step must:
 - **leave behaviour unchanged**, unless the step is a bug fix and says so;
 - **build warning-free** (`cargo check`, then `cargo clippy` once phase 0 is done);
 - **be small enough for one commit**, so a step can be reverted on its own;
-- **be checked by running caelum**: bar on every monitor, launcher hotkey, a
+- **be checked by running zenbar**: bar on every monitor, launcher hotkey, a
   popout, the tray in Settings, quit (the native taskbar comes back).
 
 ## Status (28 November 2026)
@@ -26,9 +26,9 @@ the launcher, the data files merged into `state.toml`, and a clean log.
 |---|---|---|
 | 0 | All steps (0.1–0.7). Also removed the unused `chibi-dance.png`. | — |
 | 1 | 1.1–1.13 | 1.5: menu images are still not released (menus are rare, and their images are dropped together with the menu). |
-| 2 | 2.1–2.5 | 2.1: the log rotates once per start (`caelum.old.log`) instead of at 1 MB, which is plenty at the default level; a long `CAELUM_LOG=debug` session can still grow it. |
+| 2 | 2.1–2.5 | 2.1: the log rotates once per start (`zenbar.old.log`) instead of at 1 MB, which is plenty at the default level; a long `ZENBAR_LOG=debug` session can still grow it. |
 | 3 | 3.1, 3.2, 3.3, 3.5, 3.6, 3.7 | 3.3: media updates are skipped only while nothing plays or playback is paused (while playing, the progress moves anyway). 3.4: `Shell` is split **by file** (`apply`, `popout`, `choices`, `elements`) but keeps its fields, because moving them into sub-structs would lengthen ~170 call sites without making them clearer. 3.5: the launcher, dashboard, kaomoji and menu state are their own structs; the overlay surface fields stay on `Overlay`. 3.6: `overlay.rs`, `launcher_view.rs` and `bar/dock.rs` are still 650–720 lines. 3.7: the dashboard and settings `card()`s look different on purpose and stay separate. 3.8 (typed handles) and 3.9 (several entities) are not done. |
-| 4 | 4.1 for the Win32 callbacks and transmutes, 4.6 | 4.1 for the other ~140 `unsafe` blocks, 4.2, 4.3 (RAII guards), 4.5 (hook DLL changes need testing inside Explorer). 4.4: appbar notifications are documented as not needed (the bar never moves, and display changes restart caelum) instead of handled. |
+| 4 | 4.1 for the Win32 callbacks and transmutes, 4.6 | 4.1 for the other ~140 `unsafe` blocks, 4.2, 4.3 (RAII guards), 4.5 (hook DLL changes need testing inside Explorer). 4.4: appbar notifications are documented as not needed (the bar never moves, and display changes restart zenbar) instead of handled. |
 | 5 | 5.1–5.4 | — |
 
 ---
@@ -76,7 +76,7 @@ These are the audit's real bugs. Each one is small and local.
 
 | # | Step |
 |---|---|
-| 2.1 | **Logging.** Add the `log` facade with a ~40-line file logger in `src/log.rs`: `config::dir()/caelum.log`, truncated at 1 MB, and also stderr in debug builds. Replace every `eprintln!`. Turn the `CAELUM_DEBUG` checks into `log::debug!` (level from `CAELUM_LOG=debug`), so no code calls `std::env::var_os` in a hot path any more. |
+| 2.1 | **Logging.** Add the `log` facade with a ~40-line file logger in `src/log.rs`: `config::dir()/zenbar.log`, truncated at 1 MB, and also stderr in debug builds. Replace every `eprintln!`. Turn the `ZENBAR_DEBUG` checks into `log::debug!` (level from `ZENBAR_LOG=debug`), so no code calls `std::env::var_os` in a hot path any more. |
 | 2.2 | **Show config problems.** When the config failed to parse or the hotkey is invalid, show a one-line warning in the Settings header, using the text already logged. |
 | 2.3 | **One state file.** Replace `theme.txt`, `translucent.txt`, `taskbar-elements.toml`, `order.txt`, `usage.txt` and `autostart-initialized` with one `state.toml` backed by a serde struct (`prefs::Prefs`). On first run, read the old files once, then delete them. Write it atomically (temp file + rename) and off the UI thread (a debounced save). `taskbar_restore` stays separate on purpose: it's crash-recovery data. |
 | 2.4 | **Stable screen keys.** Key per-screen prefs by the monitor's device path (`DISPLAYCONFIG_TARGET_DEVICE_NAME.monitorDevicePath`), falling back to the current rect key, so a resolution change no longer loses a screen's settings. |
@@ -95,7 +95,7 @@ src/
   cli.rs               --restore-taskbar, --dump-jumplist
   app.rs               opening the bar + overlay windows per monitor, relaunch, quit
   config.rs            config.toml (user-edited)
-  prefs.rs             state.toml (written by caelum)
+  prefs.rs             state.toml (written by zenbar)
   log.rs
   anim.rs  theme.rs
   state/
@@ -134,7 +134,7 @@ src/
 | 3.6 | **Split oversized UI files** along the layout above (`dashboard.rs` 1373 lines, `launcher.rs` 1208, `settings.rs` 1150, `popouts.rs` 1033). Rule of thumb: files ≤ ~500 lines, functions ≤ ~80 lines, render functions built from named sub-builders. | Pure moves first, then any tidy-ups as separate commits. |
 | 3.7 | **Shared widgets.** Pull duplicated UI helpers into `ui/widgets`: `card()` (settings and dashboard each have one), `section_title`, `switch`/`settings_switch`, `hud_label`, and the 3× copied uptime string (use `sys::profile::uptime()`; the UI currently calls `GetTickCount64` itself). | The UI no longer contains any `unsafe` or Win32 calls. |
 | 3.8 | **Typed IDs.** Replace bare `isize` for HWND/HMONITOR/HKL across module boundaries with `struct Hwnd(isize)` and friends (Copy, Eq, Hash, Debug as hex). | Prevents mixing up window and monitor handles. Small, mechanical. |
-| 3.9 | *(Optional, only if render cost shows up)* Split `Shell` into 2–3 gpui entities (desktop, system, ui-prefs) so a once-a-second stats tick doesn't re-render the dock. | Measure first (`CAELUM_FRAMES=1`). |
+| 3.9 | *(Optional, only if render cost shows up)* Split `Shell` into 2–3 gpui entities (desktop, system, ui-prefs) so a once-a-second stats tick doesn't re-render the dock. | Measure first (`ZENBAR_FRAMES=1`). |
 
 ---
 
@@ -146,7 +146,7 @@ src/
 | 4.2 | Keep unsafe as small as possible: one `unsafe` per FFI call, wrapped in a safe function, not whole function bodies in `unsafe { }`. |
 | 4.3 | RAII guards for Win32 resources that are freed by hand today: `ScreenDc` (GetDC/ReleaseDC), `MemDc`, `GdiObject`, `WlanHandle` (already has `Drop`), `SharedLock` (SHLockShared/SHUnlockShared). |
 | 4.4 | Handle the appbar callback message (`ABN_POSCHANGED`) on the events-thread window and reposition the bar. Remove the dead `register_appbar` return value or use it. |
-| 4.5 | Hook DLL: check that the receiver window belongs to caelum's process (compare its PID with a value caelum stores as a window property), and use `SMTO_NORMAL` so Explorer is never blocked by caelum. |
+| 4.5 | Hook DLL: check that the receiver window belongs to zenbar's process (compare its PID with a value zenbar stores as a window property), and use `SMTO_NORMAL` so Explorer is never blocked by zenbar. |
 | 4.6 | `monitors()` ↔ `cx.displays()`: match displays by bounds instead of assuming the same order. |
 
 ---
@@ -182,4 +182,4 @@ src/
 
 0.1 to 0.7, then 1.1 to 1.13, then 2.1 and 2.3, then 3.1 to 3.7, then 4.x
 alongside 3.x as files get touched, then 5.x. Phase 3 is the largest. Do it
-one module at a time and run caelum after each.
+one module at a time and run zenbar after each.

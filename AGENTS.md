@@ -15,5 +15,5 @@
 - Log with `log::warn!` / `log::error!` (and `log::debug!` for diagnostics) instead of `eprintln!`; the release build has no console. Use `let _ =` only where a failure really doesn't matter.
 - No `unwrap` / `expect` / indexing on data from Windows, files or the network.
 - Release replaced images with `cx.drop_image` (see `state::apply::release`): GPUI keeps every image it has drawn otherwise.
-- Settings the user edits belong in `config.toml` (`src/config.rs`; document new options in README.md and `config.example.toml`, a test checks this). Things caelum remembers on its own belong in `state.toml` (`src/prefs.rs`).
+- Settings the user edits belong in `config.toml` (`src/config.rs`; document new options in README.md and `config.example.toml`, a test checks this). Things zenbar remembers on its own belong in `state.toml` (`src/prefs.rs`).
 - Add unit tests for pure logic. Tests must never write to the real data folder.

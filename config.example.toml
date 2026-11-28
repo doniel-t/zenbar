@@ -1,6 +1,6 @@
-# An example caelum config. Copy what you need into
-# %USERPROFILE%\.config\caelum\config.toml (caelum creates that file on first
-# run and adds options it lacks, keeping your comments). Restart caelum
+# An example zenbar config. Copy what you need into
+# %USERPROFILE%\.config\zenbar\config.toml (zenbar creates that file on first
+# run and adds options it lacks, keeping your comments). Restart zenbar
 # (`> restart` in the launcher) to apply changes.
 
 # ---- bar -------------------------------------------------------------------
@@ -9,7 +9,7 @@ radius = 18.0              # corner radius of popouts
 corner_width = 130.0       # screen-edge curves: how far they run along the bar (0 = off)
 corner_height = 120.0      # …and how far they climb the screen edge
 corner_taper = 0.35        # 0.5 smooth sweep, lower = tighter bend, towards 1 = straighter
-hide_taskbar = true        # hide the native taskbar while caelum runs
+hide_taskbar = true        # hide the native taskbar while zenbar runs
 hide_on_fullscreen = true  # hide a monitor's bar behind fullscreen apps
 apps_per_monitor = true    # each dock lists only its monitor's windows
 clock_24h = true
