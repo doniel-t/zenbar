@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 
 pub const BANDS: usize = 28;
 const N: usize = 2048;
@@ -17,7 +17,7 @@ static LOUD: AtomicBool = AtomicBool::new(false);
 
 /// Current band levels (0..1), low → high frequency.
 pub fn bands() -> [f32; BANDS] {
-    *SPECTRUM.lock().unwrap()
+    *super::lock(&SPECTRUM)
 }
 
 /// True while there is audible output (so the UI knows to animate).
@@ -29,12 +29,10 @@ pub fn spawn() {
     std::thread::Builder::new()
         .name("caelum-audio".into())
         .spawn(|| unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            super::com::init_mta();
             loop {
                 if let Err(e) = capture_loop() {
-                    if std::env::var_os("CAELUM_DEBUG").is_some() {
-                        eprintln!("audio capture: {e:?}");
-                    }
+                    log::debug!("audio capture: {e:?}");
                 }
                 std::thread::sleep(Duration::from_secs(2));
             }
@@ -74,13 +72,13 @@ unsafe fn capture_loop() -> windows::core::Result<()> {
         let mut ref_db = -40.0f32;
         let mut last_data = Instant::now();
         let mut last_device_check = Instant::now();
-        let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos()).collect();
+        let window: Vec<f32> =
+            (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos()).collect();
         let edges = band_edges(rate);
         let mut tempo = super::tempo::Tracker::new(rate);
-        let debug = std::env::var_os("CAELUM_DEBUG").is_some();
-        if debug {
-            eprintln!("audio: device={device_id:?} channels={channels} bits={bits} rate={rate}");
-        }
+        let debug = crate::logger::debug_enabled();
+        log::debug!("audio: device={device_id:?} channels={channels} bits={bits} rate={rate}");
+
         let mut dbg_t = Instant::now();
         let mut dbg_frames = 0u64;
         let mut dbg_peak = 0f32;
@@ -153,9 +151,13 @@ unsafe fn capture_loop() -> windows::core::Result<()> {
                 smooth[i] += (target[i] - smooth[i]) * k;
                 loud |= smooth[i] > 0.01;
             }
-            *SPECTRUM.lock().unwrap() = smooth;
+            *super::lock(&SPECTRUM) = smooth;
             if debug && dbg_t.elapsed() > Duration::from_secs(2) {
-                eprintln!("audio: frames={dbg_frames} peak={dbg_peak:.3} bands={:?} bpm={:?}", &smooth[..6], tempo.published.map(|b| b.bpm));
+                log::debug!(
+                    "audio: frames={dbg_frames} peak={dbg_peak:.3} bands={:?} bpm={:?}",
+                    &smooth[..6],
+                    tempo.published.map(|b| b.bpm)
+                );
                 dbg_t = Instant::now();
                 dbg_frames = 0;
                 dbg_peak = 0.0;

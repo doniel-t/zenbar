@@ -31,24 +31,6 @@ pub fn icon(glyph: &'static str, size: f32, color: impl Into<Hsla>) -> Div {
         .child(glyph)
 }
 
-pub fn text_width(window: &Window, text: &str, size: f32, weight: FontWeight) -> f32 {
-    if text.is_empty() {
-        return 0.0;
-    }
-    let mut f = font(theme::font());
-    f.weight = weight;
-    let run = TextRun {
-        len: text.len(),
-        font: f,
-        color: black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window.text_system().shape_line(text.to_string().into(), px(size), &[run], None);
-    f32::from(line.width)
-}
-
 /// A bag of springs keyed by anything (hover states, per-item values…).
 pub struct Springs<K: Hash + Eq + Clone> {
     map: HashMap<K, Spring>,
@@ -142,11 +124,7 @@ pub fn retro_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
 /// Retro: cards and panels lose their surface and border, so the content
 /// sits directly on the dithered background. Other themes are unchanged.
 pub fn retro_edge<E: Styled>(e: E) -> E {
-    if theme::retro() {
-        e.bg(transparent_black()).border_0()
-    } else {
-        e
-    }
+    if theme::retro() { e.bg(transparent_black()).border_0() } else { e }
 }
 
 /// `border_1()`, except in Retro (which has no borders).
@@ -168,15 +146,4 @@ pub fn mixa(a: u32, b: u32, t: f32, alpha: f32) -> Hsla {
     let mut c = mix(a, b, t);
     c.a = alpha;
     c
-}
-
-pub fn surface_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: hsla(0.0, 0.0, 0.0, 0.35),
-            offset: point(px(0.), px(6.)),
-            blur_radius: px(18.),
-            spread_radius: px(-4.),
-        },
-    ]
 }

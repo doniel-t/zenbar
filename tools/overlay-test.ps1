@@ -1,5 +1,5 @@
 ﻿<#
-  overlay-test.ps1 â€” does caelum receive taskbar overlay badges?
+  overlay-test.ps1 — does caelum receive taskbar overlay badges?
 
   Creates a test window and drives ITaskbarList3 exactly like apps do
   (SetOverlayIcon with a description, progress), then removes the badge.

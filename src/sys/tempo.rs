@@ -1,4 +1,4 @@
-﻿//! Tempo (BPM) and beat phase, estimated from the loopback audio that
+//! Tempo (BPM) and beat phase, estimated from the loopback audio that
 //! `audio` captures for the visualizer. No player tells Windows a track's
 //! tempo, so it's worked out from the sound itself:
 //!
@@ -44,7 +44,7 @@ static BEAT: Mutex<Option<Beat>> = Mutex::new(None);
 
 /// The current beat clock, if the playing audio has a steady tempo.
 pub fn beat() -> Option<Beat> {
-    *BEAT.lock().unwrap()
+    *super::lock(&BEAT)
 }
 
 pub(crate) struct Tracker {
@@ -218,7 +218,9 @@ impl Tracker {
                 let err = (frac - pos.fract() + 1.5).fract() - 0.5;
                 pos + err * 0.25
             }
-            Some((pos, at)) => (pos + now.saturating_duration_since(at).as_secs_f64() * bpm as f64 / 60.0).floor() + frac,
+            Some((pos, at)) => {
+                (pos + now.saturating_duration_since(at).as_secs_f64() * bpm as f64 / 60.0).floor() + frac
+            }
             None => frac,
         };
         self.clock = Some((pos, now));
@@ -312,7 +314,7 @@ impl Tracker {
 
 /// Publish the tracker's clock for the UI.
 pub(crate) fn publish(beat: Option<Beat>) {
-    *BEAT.lock().unwrap() = beat;
+    *super::lock(&BEAT) = beat;
 }
 
 #[cfg(test)]
@@ -352,7 +354,11 @@ mod tests {
         for bpm in [92.0, 120.0, 128.0, 140.0, 174.0] {
             let (t, end, truth) = run(bpm, 12.0);
             let beat = t.published.expect("a tempo");
-            eprintln!("{bpm}: got {:.2}, phase err {:.3}", beat.bpm, ((beat.position(end) - truth).fract() + 1.5).fract() - 0.5);
+            eprintln!(
+                "{bpm}: got {:.2}, phase err {:.3}",
+                beat.bpm,
+                ((beat.position(end) - truth).fract() + 1.5).fract() - 0.5
+            );
             assert!((beat.bpm - bpm).abs() < 1.5, "{bpm} BPM read as {}", beat.bpm);
             let err = ((beat.position(end) - truth).fract() + 1.5).fract() - 0.5;
             assert!(err.abs() < 0.08, "{bpm} BPM: off the beat by {err:.3}");

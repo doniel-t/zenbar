@@ -42,7 +42,7 @@ pub fn query() -> Desktops {
     let ids = read_binary(w!("VirtualDesktopIDs")).unwrap_or_default();
     let count = (ids.len() / 16).max(1);
     let current = read_binary(w!("CurrentVirtualDesktop"))
-        .and_then(|cur| ids.chunks_exact(16).position(|id| id == cur.as_slice()))
+        .and_then(|cur| ids.as_chunks::<16>().0.iter().position(|id| id == cur.as_slice()))
         .unwrap_or(0);
     Desktops { count, current }
 }

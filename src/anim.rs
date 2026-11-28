@@ -52,7 +52,7 @@ impl Spring {
     fn scale(&self) -> f32 {
         // Make the settle threshold relative for large values (pixels) while
         // keeping it tight for 0..1 values.
-        self.target.abs().max(1.0).min(100.0)
+        self.target.abs().clamp(1.0, 100.0)
     }
 
     /// Advance the simulation. Returns true while still moving.
@@ -104,8 +104,4 @@ impl Clock {
         self.avg = self.avg * 0.75 + raw * 0.25;
         self.avg
     }
-}
-
-pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }

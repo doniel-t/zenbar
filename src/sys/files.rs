@@ -9,7 +9,7 @@ use gpui::RenderImage;
 use std::collections::HashMap;
 use std::sync::Arc;
 use windows::Win32::Storage::EnhancedStorage::{PKEY_DateModified, PKEY_ItemNameDisplay};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Search::Common::{COP_WORD_STARTSWITH, CT_AND_CONDITION};
 use windows::Win32::System::Search::{CONDITION_CREATION_DEFAULT, ConditionFactory, ICondition, IConditionFactory2};
 use windows::Win32::UI::Shell::*;
@@ -25,9 +25,10 @@ const NOISE_DIRS: &[&str] = &["node_modules", "target", "__pycache__", "site-pac
 /// Hidden (dot) folders, AppData (app shortcuts come from the app index),
 /// build output and package caches. `relative` is the path below the user folder.
 fn is_noise(relative: &str) -> bool {
-    relative.split('\\').filter(|c| !c.is_empty()).any(|c| {
-        c.starts_with('.') || c.starts_with('$') || NOISE_DIRS.iter().any(|n| c.eq_ignore_ascii_case(n))
-    })
+    relative
+        .split('\\')
+        .filter(|c| !c.is_empty())
+        .any(|c| c.starts_with('.') || c.starts_with('$') || NOISE_DIRS.iter().any(|n| c.eq_ignore_ascii_case(n)))
 }
 
 #[derive(Clone)]
@@ -47,9 +48,7 @@ pub fn spawn(updates: flume::Sender<Update>) -> flume::Sender<String> {
     std::thread::Builder::new()
         .name("caelum-files".into())
         .spawn(move || {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            }
+            super::com::init_sta();
             let mut icons: HashMap<String, Option<Arc<RenderImage>>> = HashMap::new();
             while let Ok(mut query) = rx.recv() {
                 // typing fast: skip to the newest query
@@ -119,7 +118,8 @@ fn search(query: &str, icons: &mut HashMap<String, Option<Arc<RenderImage>>>) ->
 /// name has a word starting with each of `words`, newest first.
 unsafe fn enumerate(words: &[&str], home: &str) -> Option<IEnumShellItems> {
     unsafe {
-        let factory: ISearchFolderItemFactory = CoCreateInstance(&SearchFolderItemFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let factory: ISearchFolderItemFactory =
+            CoCreateInstance(&SearchFolderItemFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let conditions: IConditionFactory2 = CoCreateInstance(&ConditionFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let leaves: Vec<Option<ICondition>> = words
             .iter()
@@ -165,10 +165,8 @@ fn file_icon(
         std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
     };
     let own_icon = matches!(ext.as_str(), "exe" | "lnk" | "url" | "ico" | "appref-ms" | "msc");
-    if !own_icon {
-        if let Some(icon) = cache.get(&ext) {
-            return icon.clone();
-        }
+    if !own_icon && let Some(icon) = cache.get(&ext) {
+        return icon.clone();
     }
     let icon = super::apps::item_icon(item, 48);
     if !own_icon {
@@ -185,21 +183,13 @@ fn take_pwstr(p: windows::core::PWSTR) -> String {
     }
 }
 
-/// Show a file in Explorer with it selected.
-pub fn reveal(path: &str) {
-    use std::os::windows::process::CommandExt;
-    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
-}
-
 #[cfg(test)]
 mod tests {
     /// Needs the Windows Search index: `cargo test --bin caelum files -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn index_search() {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
-        }
+        crate::sys::com::init_sta();
         for q in ["readme", "cargo", "desk"] {
             let t = std::time::Instant::now();
             let hits = super::search(q, &mut Default::default());

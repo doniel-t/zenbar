@@ -166,12 +166,20 @@ impl TextField {
                 if empty && cur == 0 {
                     cx.emit(FieldEvent::BackspaceAtStart);
                 } else {
-                    let range = if empty { (if ctrl { self.word_start(cur) } else { self.prev(cur) })..cur } else { self.selected.clone() };
+                    let range = if empty {
+                        (if ctrl { self.word_start(cur) } else { self.prev(cur) })..cur
+                    } else {
+                        self.selected.clone()
+                    };
                     self.replace(range, "", cx);
                 }
             }
             "delete" => {
-                let range = if empty { cur..(if ctrl { self.word_end(cur) } else { self.next(cur) }) } else { self.selected.clone() };
+                let range = if empty {
+                    cur..(if ctrl { self.word_end(cur) } else { self.next(cur) })
+                } else {
+                    self.selected.clone()
+                };
                 if !range.is_empty() {
                     self.replace(range, "", cx);
                 }
@@ -249,7 +257,7 @@ impl TextField {
 
     // ---- UTF-16 offsets (what the platform input handler speaks) ----------
 
-    fn from_utf16(&self, offset: usize) -> usize {
+    fn byte_of_utf16(&self, offset: usize) -> usize {
         let mut utf16 = 0;
         for (i, c) in self.text.char_indices() {
             if utf16 >= offset {
@@ -264,8 +272,8 @@ impl TextField {
         self.text[..offset.min(self.text.len())].chars().map(char::len_utf16).sum()
     }
 
-    fn range_from_utf16(&self, r: &Range<usize>) -> Range<usize> {
-        self.from_utf16(r.start)..self.from_utf16(r.end)
+    fn byte_range_of_utf16(&self, r: &Range<usize>) -> Range<usize> {
+        self.byte_of_utf16(r.start)..self.byte_of_utf16(r.end)
     }
 
     fn range_to_utf16(&self, r: &Range<usize>) -> Range<usize> {
@@ -274,8 +282,14 @@ impl TextField {
 }
 
 impl EntityInputHandler for TextField {
-    fn text_for_range(&mut self, r: Range<usize>, adjusted: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
-        let range = self.range_from_utf16(&r);
+    fn text_for_range(
+        &mut self,
+        r: Range<usize>,
+        adjusted: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.byte_range_of_utf16(&r);
         adjusted.replace(self.range_to_utf16(&range));
         Some(self.text[range].to_string())
     }
@@ -296,7 +310,7 @@ impl EntityInputHandler for TextField {
         if text.chars().any(|c| c.is_control()) && text.chars().all(|c| c.is_control()) {
             return;
         }
-        let range = r.map(|r| self.range_from_utf16(&r)).or(self.marked.clone()).unwrap_or(self.selected.clone());
+        let range = r.map(|r| self.byte_range_of_utf16(&r)).or(self.marked.clone()).unwrap_or(self.selected.clone());
         self.replace(range, text, cx);
     }
 
@@ -308,7 +322,7 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = r.map(|r| self.range_from_utf16(&r)).or(self.marked.clone()).unwrap_or(self.selected.clone());
+        let range = r.map(|r| self.byte_range_of_utf16(&r)).or(self.marked.clone()).unwrap_or(self.selected.clone());
         self.text.replace_range(range.clone(), text);
         self.marked = (!text.is_empty()).then(|| range.start..range.start + text.len());
         self.selected = new_selected
@@ -324,9 +338,15 @@ impl EntityInputHandler for TextField {
         cx.notify();
     }
 
-    fn bounds_for_range(&mut self, r: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+    fn bounds_for_range(
+        &mut self,
+        r: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
         let line = self.last_layout.as_ref()?;
-        let range = self.range_from_utf16(&r);
+        let range = self.byte_range_of_utf16(&r);
         let x = |i| bounds.left() + line.x_for_index(i) - px(self.scroll_x);
         Some(Bounds::from_corners(point(x(range.start), bounds.top()), point(x(range.end), bounds.bottom())))
     }
@@ -386,7 +406,13 @@ impl Element for FieldElement {
         None
     }
 
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = window.line_height().into();
@@ -416,17 +442,26 @@ impl Element for FieldElement {
             };
             let color = style.color;
             let runs: Vec<TextRun> = match &f.marked {
-                Some(m) => [run(m.start, color, false), run(m.end - m.start, color, true), run(f.text.len() - m.end, color, false)]
-                    .into_iter()
-                    .filter(|r| r.len > 0)
-                    .collect(),
+                Some(m) => [
+                    run(m.start, color, false),
+                    run(m.end - m.start, color, true),
+                    run(f.text.len() - m.end, color, false),
+                ]
+                .into_iter()
+                .filter(|r| r.len > 0)
+                .collect(),
                 None => vec![run(f.text.len(), color, false)],
             };
             let text: SharedString = f.text.clone().into();
             let line = window.text_system().shape_line(text, font_size, &runs, None);
             let placeholder = f.text.is_empty().then(|| {
                 let p = f.placeholder.clone();
-                window.text_system().shape_line(p.clone(), font_size, &[run(p.len(), theme::c(theme::DIM()).into(), false)], None)
+                window.text_system().shape_line(
+                    p.clone(),
+                    font_size,
+                    &[run(p.len(), theme::c(theme::DIM()).into(), false)],
+                    None,
+                )
             });
 
             // caret position, and keep it in view when the text overflows

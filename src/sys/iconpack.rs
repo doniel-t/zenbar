@@ -21,7 +21,9 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 static MONO: AtomicBool = AtomicBool::new(true);
 /// Color the monochrome icons are drawn in (the bar's text color).
 const MONO_RGB: (u8, u8, u8) = (0xe4, 0xe1, 0xee);
-static CACHE: Mutex<Option<HashMap<String, Option<Arc<RenderImage>>>>> = Mutex::new(None);
+/// Looked-up icons by (exe, name, flavour); `None` = no icon in the theme.
+static CACHE: std::sync::LazyLock<Mutex<HashMap<String, Option<Arc<RenderImage>>>>> =
+    std::sync::LazyLock::new(Default::default);
 
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
@@ -141,7 +143,7 @@ fn render_svg_as(path: &Path, mono: bool) -> Option<Arc<RenderImage>> {
     resvg::render(&tree, tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, dx, dy), &mut pixmap.as_mut());
     // tiny-skia: premultiplied RGBA → gpui: BGRA (render_image un-premultiplies)
     let mut px = pixmap.take();
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         if mono {
             let a = p[3] as u32;
             let (r, g, b) = MONO_RGB;
@@ -165,7 +167,7 @@ fn render_png(path: &Path) -> Option<Arc<RenderImage>> {
     let img = image::load_from_memory(&data).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     let mut px = img.into_raw();
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
         // render_image expects premultiplied input when alpha is present
         let a = p[3] as u32;
@@ -182,14 +184,13 @@ pub fn lookup_color(exe: &str, name: &str) -> Option<Arc<RenderImage>> {
         return None;
     }
     let key = format!("color|{}|{}", exe.to_lowercase(), name.to_lowercase());
-    if let Some(hit) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
+    if let Some(hit) = super::lock(&CACHE).get(&key) {
         return hit.clone();
     }
     let dir = papirus_dir();
-    let found = candidates(exe, name)
-        .iter()
-        .find_map(|c| resolve(dir.join(format!("{c}.svg"))).and_then(|p| render_svg(&p)));
-    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, found.clone());
+    let found =
+        candidates(exe, name).iter().find_map(|c| resolve(dir.join(format!("{c}.svg"))).and_then(|p| render_svg(&p)));
+    super::lock(&CACHE).insert(key, found.clone());
     found
 }
 
@@ -199,7 +200,7 @@ pub fn lookup(exe: &str, name: &str) -> Option<Arc<RenderImage>> {
         return None;
     }
     let key = format!("{}|{}", exe.to_lowercase(), name.to_lowercase());
-    if let Some(hit) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
+    if let Some(hit) = super::lock(&CACHE).get(&key) {
         return hit.clone();
     }
     let cands = candidates(exe, name);
@@ -241,6 +242,6 @@ pub fn lookup(exe: &str, name: &str) -> Option<Arc<RenderImage>> {
             }
         }
     }
-    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, found.clone());
+    super::lock(&CACHE).insert(key, found.clone());
     found
 }

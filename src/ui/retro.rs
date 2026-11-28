@@ -124,14 +124,18 @@ impl Shape {
             let (dx, dy) = (px - cx, py - cy);
             dx * dx + dy * dy <= r * r
         };
-        if self.r_tl > 0.0 && x < self.r_tl && y < top + self.r_tl && !corner(self.r_tl, top + self.r_tl, self.r_tl, x, y) {
+        if self.r_tl > 0.0
+            && x < self.r_tl
+            && y < top + self.r_tl
+            && !corner(self.r_tl, top + self.r_tl, self.r_tl, x, y)
+        {
             return false;
         }
         let xr = x + s;
-        if self.r_tr > 0.0 && xr > self.w - self.r_tr && y < top + self.r_tr && !corner(self.w - self.r_tr, top + self.r_tr, self.r_tr, xr, y) {
-            return false;
-        }
-        true
+        !(self.r_tr > 0.0
+            && xr > self.w - self.r_tr
+            && y < top + self.r_tr
+            && !corner(self.w - self.r_tr, top + self.r_tr, self.r_tr, xr, y))
     }
 }
 
@@ -340,10 +344,13 @@ impl Screen {
     }
 }
 
+/// What a wave image depends on: (time step, size, origin, shape and colour bits).
+type WaveKey = (i64, u32, u32, i32, u32, u32, u32, u32);
+
 /// The last rendered wave image of one window, reused until the waves step.
 #[derive(Default)]
 pub struct WaveImage {
-    key: Option<(i64, u32, u32, i32, u32, u32, u32, u32)>,
+    key: Option<WaveKey>,
     image: Option<std::sync::Arc<RenderImage>>,
 }
 
@@ -351,7 +358,14 @@ pub type SharedWaveImage = Rc<RefCell<WaveImage>>;
 
 /// Rasterize the shared field's cells inside `shape` into a BGRA bitmap at
 /// device resolution (`scale` px per logical px), so it draws 1:1 and crisp.
-fn rasterize(screen: Screen, origin: (f32, f32), shape: Shape, color: Hsla, scale: f32, tick: f32) -> Option<std::sync::Arc<RenderImage>> {
+fn rasterize(
+    screen: Screen,
+    origin: (f32, f32),
+    shape: Shape,
+    color: Hsla,
+    scale: f32,
+    tick: f32,
+) -> Option<std::sync::Arc<RenderImage>> {
     let (iw, ih) = ((shape.w * scale).ceil() as u32, (shape.h * scale).ceil() as u32);
     if iw == 0 || ih == 0 {
         return None;
@@ -385,7 +399,8 @@ fn rasterize(screen: Screen, origin: (f32, f32), shape: Shape, color: Hsla, scal
                 if !shape.contains(lx, ly, cell) {
                     continue;
                 }
-                let (px0, px1) = (((lx * scale).round().max(0.0)) as u32, (((lx + dot) * scale).round() as u32).min(iw));
+                let (px0, px1) =
+                    (((lx * scale).round().max(0.0)) as u32, (((lx + dot) * scale).round() as u32).min(iw));
                 for py in py0..py1 {
                     let rowi = (py * iw) as usize * 4;
                     for pxx in px0..px1 {
@@ -406,7 +421,13 @@ fn rasterize(screen: Screen, origin: (f32, f32), shape: Shape, color: Hsla, scal
 /// Each wave step is rendered once into an image (per window) and every
 /// redraw in between just shows that image: one sprite instead of thousands
 /// of quads.
-pub fn screen_dither(screen: Screen, origin: (f32, f32), shape: Shape, color: Hsla, cache: SharedWaveImage) -> impl IntoElement {
+pub fn screen_dither(
+    screen: Screen,
+    origin: (f32, f32),
+    shape: Shape,
+    color: Hsla,
+    cache: SharedWaveImage,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {

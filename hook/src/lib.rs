@@ -64,11 +64,23 @@ unsafe fn forward(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) {
             return;
         }
         let mut result = 0usize;
-        SendMessageTimeoutW(rx, msg + FORWARD_OFFSET, wp, lp, SMTO_ABORTIFHUNG | SMTO_BLOCK, FORWARD_TIMEOUT_MS, &mut result);
+        SendMessageTimeoutW(
+            rx,
+            msg + FORWARD_OFFSET,
+            wp,
+            lp,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            FORWARD_TIMEOUT_MS,
+            &mut result,
+        );
     }
 }
 
 /// WH_CALLWNDPROC: messages sent to the taskband (from another thread or process).
+///
+/// # Safety
+/// Only Windows calls this, as a hook procedure: `lp` is null or points to a
+/// valid `CWPSTRUCT` for the duration of the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn caelum_callwndproc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
@@ -81,6 +93,10 @@ pub unsafe extern "system" fn caelum_callwndproc(code: i32, wp: WPARAM, lp: LPAR
 }
 
 /// WH_GETMESSAGE: messages posted to the taskband (taken off the queue once).
+///
+/// # Safety
+/// Only Windows calls this, as a hook procedure: `lp` is null or points to a
+/// valid `MSG` for the duration of the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn caelum_getmsgproc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {

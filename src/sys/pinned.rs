@@ -22,8 +22,6 @@ pub struct Pinned {
     pub icon: Option<Arc<RenderImage>>,
     /// Colour version of the icon (shown while the app is focused).
     pub icon_color: Option<Arc<RenderImage>>,
-    /// AppUserModelID of the shortcut, if it declares one.
-    pub aumid: Option<String>,
 }
 
 impl Pinned {
@@ -37,7 +35,7 @@ impl Pinned {
             return true;
         }
         let stem = Path::new(&lower).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        !stem.is_empty() && self.stems.iter().any(|s| *s == stem)
+        !stem.is_empty() && self.stems.contains(&stem)
     }
 }
 
@@ -118,36 +116,7 @@ pub fn load() -> Vec<Pinned> {
             .find_map(|exe| super::iconpack::lookup_color(&exe, &name))
             .or_else(|| own.clone());
         let icon = themed.or(own);
-        let aumid = super::jumplist::app_id(None, Some(&lnk_str));
-        out.push(Pinned { name, lnk: lnk_str, target: target.to_lowercase(), stems, icon, icon_color, aumid });
+        out.push(Pinned { name, lnk: lnk_str, target: target.to_lowercase(), stems, icon, icon_color });
     }
     out
-}
-
-pub fn launch(lnk: &str) {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{PCWSTR, w};
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(lnk), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-    }
-}
-
-// --- saved icon order (drag & drop) ----------------------------------------
-
-fn order_file() -> PathBuf {
-    crate::config::dir().join("order.txt")
-}
-
-pub fn load_order() -> Vec<String> {
-    std::fs::read_to_string(order_file())
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect()
-}
-
-pub fn save_order(keys: &[String]) {
-    let _ = std::fs::write(order_file(), keys.join("\n"));
 }

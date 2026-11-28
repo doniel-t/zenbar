@@ -6,7 +6,9 @@
 //! COM, single-threaded: call from a thread initialized as STA.
 
 use windows::Win32::System::Com::{CLSCTX_ALL, CLSIDFromProgID, CoCreateInstance, CoTaskMemFree};
-use windows::Win32::UI::Input::Ime::{FELANG_CMODE_HIRAGANAOUT, FELANG_CMODE_NOINVISIBLECHAR, FELANG_CMODE_PRECONV, FELANG_REQ_REV, IFELanguage, MORRSLT};
+use windows::Win32::UI::Input::Ime::{
+    FELANG_CMODE_HIRAGANAOUT, FELANG_CMODE_NOINVISIBLECHAR, FELANG_CMODE_PRECONV, FELANG_REQ_REV, IFELanguage, MORRSLT,
+};
 use windows::core::{PCWSTR, w};
 
 /// The words of `text` with their hiragana readings: `今日は良い天気` →
@@ -59,10 +61,14 @@ mod tests {
     #[test]
     #[ignore]
     fn jreading_probe() {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
-        }
-        for t in ["今日はいい天気ですね", "今日は良い天気ですね", "お元気ですか？", "日本語を勉強しています。", "コーヒーを飲みたい"] {
+        crate::sys::com::init_sta();
+        for t in [
+            "今日はいい天気ですね",
+            "今日は良い天気ですね",
+            "お元気ですか？",
+            "日本語を勉強しています。",
+            "コーヒーを飲みたい",
+        ] {
             println!("{t}: {:?}", super::words(t));
         }
     }

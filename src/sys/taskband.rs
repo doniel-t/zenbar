@@ -56,10 +56,6 @@ static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
 static HOOK_CALL: AtomicIsize = AtomicIsize::new(0);
 static HOOK_GET: AtomicIsize = AtomicIsize::new(0);
 
-fn debug() -> bool {
-    std::env::var_os("CAELUM_DEBUG").is_some()
-}
-
 fn emit(ev: OsEvent) {
     if let Some(tx) = SINK.get() {
         let _ = tx.send(ev);
@@ -87,38 +83,41 @@ unsafe fn read_description(app: HWND, handle: isize) -> Option<String> {
     }
 }
 
+/// Window procedure of the badge receiver. `wp` is the app's window, `lp` an
+/// HICON or a shared-memory handle owned by the app (only read, never kept).
 unsafe extern "system" fn receiver_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let app = wp.0 as isize;
     let via = if msg == FWD_OVERLAY_ICON || msg == FWD_OVERLAY_DESC { " (via explorer)" } else { "" };
     match msg {
         OVERLAY_ICON | FWD_OVERLAY_ICON => {
             // the HICON belongs to the app; copy it into an image right away
-            let icon = if lp.0 == 0 { None } else { unsafe { super::icons::hicon_to_image(HICON(lp.0 as *mut _), false) } };
-            if debug() {
-                eprintln!("taskband: overlay icon{via} hwnd={app:#x} icon={:#x} decoded={}", lp.0, icon.is_some());
-            }
+            let icon =
+                if lp.0 == 0 { None } else { unsafe { super::icons::hicon_to_image(HICON(lp.0 as *mut _), false) } };
+            log::debug!("taskband: overlay icon{via} hwnd={app:#x} icon={:#x} decoded={}", lp.0, icon.is_some());
+
             emit(OsEvent::OverlayIcon(app, icon));
             LRESULT(0)
         }
         OVERLAY_DESC | FWD_OVERLAY_DESC => {
             let text = unsafe { read_description(HWND(app as *mut _), lp.0) };
-            if debug() {
-                eprintln!("taskband: overlay description{via} hwnd={app:#x} text={text:?}");
-            }
+            log::debug!("taskband: overlay description{via} hwnd={app:#x} text={text:?}");
+
             emit(OsEvent::OverlayDescription(app, text.unwrap_or_default()));
             LRESULT(0)
         }
         PROGRESS_VALUE | PROGRESS_STATE => {
-            if debug() {
-                eprintln!("taskband: progress {} hwnd={app:#x} value={}", if msg == PROGRESS_VALUE { "value" } else { "state" }, lp.0);
-            }
+            log::debug!(
+                "taskband: progress {} hwnd={app:#x} value={}",
+                if msg == PROGRESS_VALUE { "value" } else { "state" },
+                lp.0
+            );
+
             LRESULT(0)
         }
         // the rest of ITaskbarList (tabs, thumbnail buttons, clips, tooltips …)
         m if (WM_USER + 50..=WM_USER + 90).contains(&m) => {
-            if debug() {
-                eprintln!("taskband: unhandled WM_USER+{} hwnd={app:#x}", m - WM_USER);
-            }
+            log::debug!("taskband: unhandled WM_USER+{} hwnd={app:#x}", m - WM_USER);
+
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
@@ -145,9 +144,7 @@ pub fn claim() {
                 ORIGINAL.store(current, Ordering::Relaxed);
             }
             let _ = SetPropW(tray, w!("TaskbandHWND"), Some(HANDLE(me as *mut _)));
-            if debug() {
-                eprintln!("taskband: TaskbandHWND {current:#x} -> {me:#x}");
-            }
+            log::debug!("taskband: TaskbandHWND {current:#x} -> {me:#x}");
         }
     }
     hook_explorer();
@@ -167,7 +164,9 @@ fn hook_module() -> Option<HMODULE> {
         let path = std::env::current_exe().ok().map(|p| p.with_file_name("caelum_hook.dll"));
         let loaded = path.as_ref().and_then(|p| unsafe { LoadLibraryW(&HSTRING::from(p.as_os_str())).ok() });
         if loaded.is_none() {
-            eprintln!("caelum: no caelum_hook.dll next to caelum.exe ({path:?}): badges of apps started before caelum are missed");
+            log::warn!(
+                "no caelum_hook.dll next to caelum.exe ({path:?}): badges of apps started before caelum are missed"
+            );
         }
         loaded.map(|m| m.0 as isize).unwrap_or(0)
     });
@@ -189,18 +188,26 @@ fn hook_explorer() {
     unhook_explorer(); // Explorer restarted: its old thread is gone
     let Some(module) = hook_module() else { return };
     unsafe {
-        let (Some(call), Some(get)) = (GetProcAddress(module, s!("caelum_callwndproc")), GetProcAddress(module, s!("caelum_getmsgproc"))) else {
-            eprintln!("caelum: caelum_hook.dll lacks its hook procedures");
+        let (Some(call), Some(get)) =
+            (GetProcAddress(module, s!("caelum_callwndproc")), GetProcAddress(module, s!("caelum_getmsgproc")))
+        else {
+            log::warn!("caelum_hook.dll lacks its hook procedures");
             return;
         };
         type Proc = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;
-        let (call, get): (Proc, Proc) = (std::mem::transmute(call), std::mem::transmute(get));
+        // SAFETY: both exports are `extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT` (see hook/src/lib.rs).
+        type Raw = unsafe extern "system" fn() -> isize;
+        let (call, get) = (std::mem::transmute::<Raw, Proc>(call), std::mem::transmute::<Raw, Proc>(get));
         let inst = Some(HINSTANCE(module.0));
         let hc = SetWindowsHookExW(WH_CALLWNDPROC, Some(call), inst, tid);
         let hg = SetWindowsHookExW(WH_GETMESSAGE, Some(get), inst, tid);
-        if debug() {
-            eprintln!("taskband: hooked explorer taskband {:#x} thread {tid}: callwndproc={} getmessage={}", sw.0 as isize, hc.is_ok(), hg.is_ok());
-        }
+        log::debug!(
+            "taskband: hooked explorer taskband {:#x} thread {tid}: callwndproc={} getmessage={}",
+            sw.0 as isize,
+            hc.is_ok(),
+            hg.is_ok()
+        );
+
         HOOK_CALL.store(hc.map(|h| h.0 as isize).unwrap_or(0), Ordering::Relaxed);
         HOOK_GET.store(hg.map(|h| h.0 as isize).unwrap_or(0), Ordering::Relaxed);
         HOOK_THREAD.store(tid, Ordering::Relaxed);
@@ -253,16 +260,18 @@ pub fn request_existing(windows: &[Hwnd]) {
 }
 
 /// Creates the receiver window. Must run on a thread with a message loop.
-pub unsafe fn create(sink: flume::Sender<OsEvent>) {
+pub fn create(sink: flume::Sender<OsEvent>) {
     let _ = SINK.set(sink);
-    unsafe {
-        let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
-        let class = w!("caelum-taskband");
-        let wc = WNDCLASSW { lpfnWndProc: Some(receiver_proc), hInstance: hinst.into(), lpszClassName: class, ..Default::default() };
-        RegisterClassW(&wc);
-        if let Ok(h) = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("caelum taskband"), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst.into()), None) {
-            RECEIVER.store(h.0 as isize, Ordering::Relaxed);
-            claim();
-        }
+    let receiver = super::window::create(super::window::Spec {
+        class: w!("caelum-taskband"),
+        title: w!("caelum taskband"),
+        wndproc: Some(receiver_proc),
+        ex_style: WS_EX_TOOLWINDOW,
+        style: WS_POPUP,
+        parent: None,
+    });
+    if let Some(h) = receiver {
+        RECEIVER.store(h.0 as isize, Ordering::Relaxed);
+        claim();
     }
 }

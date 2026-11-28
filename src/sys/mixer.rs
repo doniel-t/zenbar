@@ -21,7 +21,11 @@ pub struct AppVolume {
 
 impl PartialEq for AppVolume {
     fn eq(&self, o: &Self) -> bool {
-        self.pid == o.pid && self.name == o.name && self.level == o.level && self.muted == o.muted && self.active == o.active
+        self.pid == o.pid
+            && self.name == o.name
+            && self.level == o.level
+            && self.muted == o.muted
+            && self.active == o.active
     }
 }
 
@@ -41,7 +45,8 @@ fn for_each_session(mut f: impl FnMut(u32, &IAudioSessionControl2, &ISimpleAudio
         for i in 0..n {
             let Ok(ctl) = list.GetSession(i) else { continue };
             let Ok(ctl2) = ctl.cast::<IAudioSessionControl2>() else { continue };
-            if ctl2.IsSystemSoundsSession().is_ok() && ctl2.IsSystemSoundsSession() == windows::Win32::Foundation::S_OK {
+            if ctl2.IsSystemSoundsSession().is_ok() && ctl2.IsSystemSoundsSession() == windows::Win32::Foundation::S_OK
+            {
                 continue;
             }
             if ctl.GetState().map(|s| s == AudioSessionStateExpired).unwrap_or(true) {
@@ -88,11 +93,7 @@ impl Mixer {
                 continue;
             }
             exes.push(exe.clone());
-            let icon = self
-                .icons
-                .entry(exe.clone())
-                .or_insert_with(|| windows_list::shell_image(&exe, 48))
-                .clone();
+            let icon = self.icons.entry(exe.clone()).or_insert_with(|| windows_list::shell_image(&exe, 48)).clone();
             out.push(AppVolume { pid, name: windows_list::pretty_app_name(&exe), icon, level, muted, active });
         }
         // playing apps first, then by name
@@ -104,7 +105,9 @@ impl Mixer {
 /// True if `p` belongs to the same app (exe) as `pid`.
 fn same_app(pid: u32) -> impl FnMut(u32) -> bool {
     let exe = windows_list::process_path(pid).unwrap_or_default();
-    move |p: u32| p == pid || (!exe.is_empty() && windows_list::process_path(p).is_some_and(|e| e.eq_ignore_ascii_case(&exe)))
+    move |p: u32| {
+        p == pid || (!exe.is_empty() && windows_list::process_path(p).is_some_and(|e| e.eq_ignore_ascii_case(&exe)))
+    }
 }
 
 pub fn set_level(pid: u32, level: f32) {

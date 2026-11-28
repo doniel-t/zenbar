@@ -160,8 +160,10 @@ fn glyph_el(glyph: &Glyph, size: f32, selected: bool) -> AnyElement {
             .text_color(color)
     };
     match glyph {
-        Glyph::Image(src) => img(src.clone()).flex_none().size(px(size)).object_fit(ObjectFit::Contain).into_any_element(),
-        Glyph::Icon(g) if g.is_empty() => tile().into_any_element(),
+        Glyph::Image(src) => {
+            img(src.clone()).flex_none().size(px(size)).object_fit(ObjectFit::Contain).into_any_element()
+        }
+        Glyph::Icon("") => tile().into_any_element(),
         Glyph::Icon(g) => tile().child(icon(g, size * 0.5, color)).into_any_element(),
         Glyph::Letter(c) => tile().child(c.to_string()).into_any_element(),
         Glyph::Thumb(_) => tile().into_any_element(),
@@ -206,22 +208,22 @@ impl Overlay {
     pub(crate) fn launcher(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let r = self.results(cx);
         let n = r.items.len();
-        if self.selected >= n {
-            self.selected = n.saturating_sub(1);
+        if self.launcher.selected >= n {
+            self.launcher.selected = n.saturating_sub(1);
         }
         // the items on screen, and those worth loading a thumbnail for
         let (visible, ahead): (Vec<usize>, Vec<usize>) = match &r.layout {
             Layout::List => {
-                self.scroll = self.scroll.min(n.saturating_sub(ROWS));
-                let v: Vec<usize> = (self.scroll..(self.scroll + ROWS).min(n)).collect();
+                self.launcher.scroll = self.launcher.scroll.min(n.saturating_sub(ROWS));
+                let v: Vec<usize> = (self.launcher.scroll..(self.launcher.scroll + ROWS).min(n)).collect();
                 (v.clone(), v)
             }
             Layout::Gallery(m) => {
                 let max = gallery_max_scroll(m);
-                if self.gallery_scroll.target > max {
-                    self.gallery_scroll.set(max);
+                if self.launcher.gallery_scroll.target > max {
+                    self.launcher.gallery_scroll.set(max);
                 }
-                let top = self.gallery_scroll.value;
+                let top = self.launcher.gallery_scroll.value;
                 let within = |i: &usize, above: f32, below: f32| {
                     let (_, y, _, h) = m.rects[*i];
                     y + h >= top - above && y <= top + GALLERY_VIEW_H + below
@@ -232,15 +234,15 @@ impl Overlay {
             }
             Layout::Home(_) => ((0..n).collect(), (0..n).collect()),
         };
-        self.sel_y.set(self.selected.saturating_sub(self.scroll) as f32 * ROW_H);
+        self.launcher.sel_y.set(self.launcher.selected.saturating_sub(self.launcher.scroll) as f32 * ROW_H);
 
         // resolve thumbnails, and ask for the missing ones (a screen ahead in the gallery)
         let (glyphs, wanted) = {
             let s = self.shell.read(cx);
             // thumbnails were dropped to save memory: they may be asked for again
-            if s.thumbs_evicted != self.thumbs_evicted_seen {
-                self.thumbs_evicted_seen = s.thumbs_evicted;
-                self.thumbs_asked.retain(|p| s.thumbs.contains_key(p));
+            if s.thumbs_evicted != self.launcher.thumbs_evicted_seen {
+                self.launcher.thumbs_evicted_seen = s.thumbs_evicted;
+                self.launcher.thumbs_asked.retain(|p| s.thumbs.contains_key(p));
             }
             let resolve = |g: &Glyph| match g {
                 Glyph::Thumb(p) => s.thumbs.get(p).map(|i| Glyph::Image(i.clone())).unwrap_or(Glyph::Icon("")),
@@ -250,14 +252,16 @@ impl Overlay {
             let wanted: Vec<String> = ahead
                 .iter()
                 .filter_map(|&i| match &r.items[i].glyph {
-                    Glyph::Thumb(p) if !s.thumbs.contains_key(p) && !self.thumbs_asked.contains(p) => Some(p.clone()),
+                    Glyph::Thumb(p) if !s.thumbs.contains_key(p) && !self.launcher.thumbs_asked.contains(p) => {
+                        Some(p.clone())
+                    }
                     _ => None,
                 })
                 .collect();
             (glyphs, wanted)
         };
         if !wanted.is_empty() {
-            self.thumbs_asked.extend(wanted.iter().cloned());
+            self.launcher.thumbs_asked.extend(wanted.iter().cloned());
             self.shell.read(cx).send(Cmd::Thumbs(wanted));
         }
 
@@ -267,11 +271,13 @@ impl Overlay {
             Layout::Gallery(m) => self.gallery_view(&r, m, visible, glyphs, cx),
         };
 
-        let mode = self.mode;
-        let selected_item = r.items.get(self.selected).cloned();
+        let mode = self.launcher.mode;
+        let selected_item = r.items.get(self.launcher.selected).cloned();
         let status: SharedString = match (&r.busy, &r.layout, &selected_item) {
             (Some(b), ..) => (*b).into(),
-            (None, Layout::Gallery(_), Some(item)) => item.subtitle.split("  ·  ").next().map(|f| format!("{f} / {}", item.title)).unwrap_or_default().into(),
+            (None, Layout::Gallery(_), Some(item)) => {
+                item.subtitle.split("  ·  ").next().map(|f| format!("{f} / {}", item.title)).unwrap_or_default().into()
+            }
             (None, Layout::Home(_), _) => "Start page".into(),
             _ if n == 1 => "1 result".into(),
             _ => format!("{n} results").into(),
@@ -284,7 +290,7 @@ impl Overlay {
             hints.push(key_hint("Tab", "actions"));
         }
         hints.push(key_hint("Esc", "close"));
-        let panel = self.actions.zip(selected_item.clone()).map(|(a, item)| self.actions_panel(&item, a, cx));
+        let panel = self.launcher.actions.zip(selected_item.clone()).map(|(a, item)| self.actions_panel(&item, a, cx));
 
         div()
             .size_full()
@@ -296,7 +302,7 @@ impl Overlay {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _w, cx| {
-                    if this.actions.take().is_some() {
+                    if this.launcher.actions.take().is_some() {
                         cx.notify();
                     }
                 }),
@@ -310,7 +316,11 @@ impl Overlay {
                     .items_center()
                     .gap(px(12.))
                     .px(px(14.))
-                    .child(icon(mode.icon(), 15.0, theme::c(if mode == Mode::Search { theme::ON_SURFACE_VAR() } else { theme::PRIMARY() })))
+                    .child(icon(
+                        mode.icon(),
+                        15.0,
+                        theme::c(if mode == Mode::Search { theme::ON_SURFACE_VAR() } else { theme::PRIMARY() }),
+                    ))
                     .when(mode != Mode::Search, |d| {
                         d.child(
                             div()
@@ -333,7 +343,7 @@ impl Overlay {
                             .text_size(px(17.))
                             .line_height(px(24.))
                             .text_color(theme::c(theme::ON_SURFACE()))
-                            .child(self.field.clone()),
+                            .child(self.launcher.field.clone()),
                     ),
             )
             .child(rule())
@@ -365,14 +375,27 @@ impl Overlay {
     }
 
     fn note_view(text: String) -> Div {
-        div().size_full().flex().items_center().justify_center().text_size(px(12.5)).text_color(theme::c(theme::DIM())).child(text)
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.5))
+            .text_color(theme::c(theme::DIM()))
+            .child(text)
     }
 
-    fn list_view(&mut self, r: &Results, visible: Vec<usize>, glyphs: Vec<Glyph>, cx: &mut Context<Self>) -> AnyElement {
+    fn list_view(
+        &mut self,
+        r: &Results,
+        visible: Vec<usize>,
+        glyphs: Vec<Glyph>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if r.items.is_empty() {
             return Self::note_view(r.note.clone().unwrap_or_default()).into_any_element();
         }
-        let selected = self.selected;
+        let selected = self.launcher.selected;
         let rows: Vec<_> = visible
             .into_iter()
             .zip(glyphs)
@@ -391,7 +414,9 @@ impl Overlay {
                     .px(px(14.))
                     .cursor_pointer()
                     .hover(|s| s.bg(theme::ca(theme::CONTAINER_HIGH(), 0.3)))
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.activate(&item, ev.modifiers().control, cx)))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| {
+                        this.activate(&item, ev.modifiers().control, cx)
+                    }))
                     .child(glyph_el(&glyph, GLYPH, is_sel))
                     .child(
                         div()
@@ -405,7 +430,11 @@ impl Overlay {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .text_size(px(14.))
-                                    .text_color(theme::c(if is_sel { theme::ON_SURFACE() } else { theme::ON_SURFACE_VAR() }))
+                                    .text_color(theme::c(if is_sel {
+                                        theme::ON_SURFACE()
+                                    } else {
+                                        theme::ON_SURFACE_VAR()
+                                    }))
                                     .child(title),
                             )
                             .child(
@@ -432,11 +461,12 @@ impl Overlay {
                 };
                 let max = this.results(cx).items.len().saturating_sub(ROWS);
                 if dy < 0.0 {
-                    this.scroll = (this.scroll + 1).min(max);
+                    this.launcher.scroll = (this.launcher.scroll + 1).min(max);
                 } else if dy > 0.0 {
-                    this.scroll = this.scroll.saturating_sub(1);
+                    this.launcher.scroll = this.launcher.scroll.saturating_sub(1);
                 }
-                this.selected = this.selected.clamp(this.scroll, this.scroll + ROWS - 1);
+                this.launcher.selected =
+                    this.launcher.selected.clamp(this.launcher.scroll, this.launcher.scroll + ROWS - 1);
                 cx.notify();
             }))
             .child(
@@ -445,7 +475,7 @@ impl Overlay {
                     .absolute()
                     .left(px(0.))
                     .right(px(0.))
-                    .top(px(LIST_PAD + self.sel_y.value))
+                    .top(px(LIST_PAD + self.launcher.sel_y.value))
                     .h(px(ROW_H))
                     .rounded(px(theme::rad(12.)))
                     .bg(theme::ca(theme::CONTAINER_HIGH(), 0.7))
@@ -464,8 +494,14 @@ impl Overlay {
             .into_any_element()
     }
 
-    fn home_view(&mut self, r: &Results, sections: &[(String, Range<usize>)], glyphs: Vec<Glyph>, cx: &mut Context<Self>) -> Div {
-        let selected = self.selected;
+    fn home_view(
+        &mut self,
+        r: &Results,
+        sections: &[(String, Range<usize>)],
+        glyphs: Vec<Glyph>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let selected = self.launcher.selected;
         let rows = home_rows(sections).into_iter().map(|row| {
             div().flex().gap(px(SECTION_GAP)).children(row.into_iter().map(|si| {
                 let (title, range) = &sections[si];
@@ -487,7 +523,9 @@ impl Overlay {
                         .when(is_sel, |d| d.bg(theme::ca(theme::CONTAINER_HIGH(), 0.7)))
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::ca(theme::CONTAINER_HIGH(), 0.3)))
-                        .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.activate(&item, ev.modifiers().control, cx)))
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| {
+                            this.activate(&item, ev.modifiers().control, cx)
+                        }))
                         .child(glyph)
                         .child(
                             div()
@@ -496,22 +534,37 @@ impl Overlay {
                                 .whitespace_nowrap()
                                 .text_ellipsis()
                                 .text_size(px(12.))
-                                .text_color(theme::c(if is_sel { theme::ON_SURFACE() } else { theme::ON_SURFACE_VAR() }))
+                                .text_color(theme::c(if is_sel {
+                                    theme::ON_SURFACE()
+                                } else {
+                                    theme::ON_SURFACE_VAR()
+                                }))
                                 .child(title),
                         )
                 });
-                div().flex().flex_col().child(section_header(title.clone())).child(div().flex().gap(px(TILE_GAP)).children(tiles))
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(section_header(title.clone()))
+                    .child(div().flex().gap(px(TILE_GAP)).children(tiles))
             }))
         });
         div().size_full().pt(px(10.)).flex().flex_col().gap(px(HOME_ROW_GAP)).children(rows)
     }
 
-    fn gallery_view(&mut self, r: &Results, m: &Masonry, visible: Vec<usize>, glyphs: Vec<Glyph>, cx: &mut Context<Self>) -> AnyElement {
+    fn gallery_view(
+        &mut self,
+        r: &Results,
+        m: &Masonry,
+        visible: Vec<usize>,
+        glyphs: Vec<Glyph>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if r.items.is_empty() {
             return Self::note_view(r.note.clone().unwrap_or_default()).into_any_element();
         }
-        let selected = self.selected;
-        let top = self.gallery_scroll.value;
+        let selected = self.launcher.selected;
+        let top = self.launcher.gallery_scroll.value;
         let radius = theme::rad(10.);
         let tiles: Vec<_> = visible
             .into_iter()
@@ -539,9 +592,13 @@ impl Overlay {
                     .rounded(px(radius))
                     .bg(theme::ca(theme::CONTAINER_HIGH(), 0.5))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| this.activate(&item, ev.modifiers().control, cx)))
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| {
+                        this.activate(&item, ev.modifiers().control, cx)
+                    }))
                     .map(|d| match glyph {
-                        Glyph::Image(src) => d.child(img(src).size_full().rounded(px(radius)).object_fit(ObjectFit::Cover)),
+                        Glyph::Image(src) => {
+                            d.child(img(src).size_full().rounded(px(radius)).object_fit(ObjectFit::Cover))
+                        }
                         _ => d,
                     })
                     .when(!is_sel, |d| d.opacity(0.85).hover(|s| s.opacity(1.0)))
@@ -582,22 +639,22 @@ impl Overlay {
                     ScrollDelta::Lines(p) => p.y * 110.0,
                     ScrollDelta::Pixels(p) => f32::from(p.y),
                 };
-                let target = (this.gallery_scroll.target - dy).clamp(0.0, max);
-                this.gallery_scroll.set(target);
+                let target = (this.launcher.gallery_scroll.target - dy).clamp(0.0, max);
+                this.launcher.gallery_scroll.set(target);
                 // keep the selection on screen: the nearest image in its column
                 let r = this.results(cx);
-                if let Layout::Gallery(m) = &r.layout {
-                    if let Some(&(_, y, _, h)) = m.rects.get(this.selected) {
-                        let off = y + h < target || y > target + GALLERY_VIEW_H;
-                        if off {
-                            let col = m.col_of[this.selected];
-                            let mid = target + GALLERY_VIEW_H / 2.0;
-                            if let Some(&i) = m.cols[col].iter().min_by(|&&a, &&b| {
-                                let c = |i: usize| (m.rects[i].1 + m.rects[i].3 / 2.0 - mid).abs();
-                                c(a).total_cmp(&c(b))
-                            }) {
-                                this.selected = i;
-                            }
+                if let Layout::Gallery(m) = &r.layout
+                    && let Some(&(_, y, _, h)) = m.rects.get(this.launcher.selected)
+                {
+                    let off = y + h < target || y > target + GALLERY_VIEW_H;
+                    if off {
+                        let col = m.col_of[this.launcher.selected];
+                        let mid = target + GALLERY_VIEW_H / 2.0;
+                        if let Some(&i) = m.cols[col].iter().min_by(|&&a, &&b| {
+                            let c = |i: usize| (m.rects[i].1 + m.rects[i].3 / 2.0 - mid).abs();
+                            c(a).total_cmp(&c(b))
+                        }) {
+                            this.launcher.selected = i;
                         }
                     }
                 }
@@ -624,8 +681,8 @@ impl Overlay {
                 .when(is_sel, |d| d.bg(theme::ca(theme::CONTAINER_HIGH(), 0.9)))
                 .cursor_pointer()
                 .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _w, cx| {
-                    if this.actions != Some(i) {
-                        this.actions = Some(i);
+                    if this.launcher.actions != Some(i) {
+                        this.launcher.actions = Some(i);
                         cx.notify();
                     }
                 }))

@@ -72,10 +72,8 @@ impl StatsSampler {
 
             let mut p = SYSTEM_POWER_STATUS::default();
             if GetSystemPowerStatus(&mut p).is_ok() && p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100 {
-                s.battery = Some(Battery {
-                    percent: p.BatteryLifePercent as f32 / 100.0,
-                    charging: p.ACLineStatus == 1,
-                });
+                s.battery =
+                    Some(Battery { percent: p.BatteryLifePercent as f32 / 100.0, charging: p.ACLineStatus == 1 });
             }
         }
         s

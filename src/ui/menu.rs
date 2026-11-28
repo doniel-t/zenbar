@@ -18,24 +18,38 @@ pub fn menu_size(items: &[MenuItem]) -> (f32, f32) {
     // (also used for the tray menus in Settings)
     let h: f32 = items
         .iter()
-        .map(|i| if i.separator { SEP_H } else if i.header { HEADER_H } else { ROW_H })
+        .map(|i| {
+            if i.separator {
+                SEP_H
+            } else if i.header {
+                HEADER_H
+            } else {
+                ROW_H
+            }
+        })
         .sum();
     (290.0, h + PAD * 2.0)
 }
 
+/// The entries of the menu being shown (kept while it animates closed).
+#[derive(Default)]
+pub(crate) struct MenuView {
+    pub items: Vec<MenuItem>,
+    pub images: Vec<Option<std::sync::Arc<RenderImage>>>,
+}
+
 impl Overlay {
     pub(crate) fn menu_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let items = self.menu_items.clone();
-        let images = self.menu_images.clone();
-        let rows = self.menu_rows(items, images, "menu", |this, id, cx| this.shell.update(cx, |s, cx| s.menu_pick(id, cx)), cx);
-        div()
-            .id("context-menu-items")
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .p(px(PAD))
-            .children(rows)
+        let items = self.menu.items.clone();
+        let images = self.menu.images.clone();
+        let rows = self.menu_rows(
+            items,
+            images,
+            "menu",
+            |this, id, cx| this.shell.update(cx, |s, cx| s.menu_pick(id, cx)),
+            cx,
+        );
+        div().id("context-menu-items").size_full().overflow_y_scroll().flex().flex_col().p(px(PAD)).children(rows)
     }
 
     /// The rows of a menu (shared by the right-click menus and tray menus):

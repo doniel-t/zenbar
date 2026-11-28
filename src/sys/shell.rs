@@ -1,18 +1,17 @@
-﻿//! Low-level window-manager glue: appbar registration, native taskbar
+//! Low-level window-manager glue: appbar registration, native taskbar
 //! hiding (with crash-safe restore), topmost placement and focus tricks.
 
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
-};
+use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+    MonitorFromWindow,
 };
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Win32::UI::Shell::{
-    ABE_BOTTOM, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE,
-    ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
+    ABE_BOTTOM, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
+    SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
@@ -45,6 +44,25 @@ pub struct Monitor {
     pub scale: f32,
     /// The panel's physical pixel density (from its EDID); 0 if unknown.
     pub raw_dpi: f32,
+    /// Hash of the monitor's device path: stays the same for one physical
+    /// screen on one port, across resolution and arrangement changes.
+    /// 0 if Windows didn't say.
+    pub device_id: u64,
+}
+
+/// FNV-1a: a tiny hash that never changes between Rust versions (stored on disk).
+fn stable_hash(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// The device path of the monitor attached as `adapter_device` (`\\.\DISPLAY1`).
+fn monitor_device_path(adapter_device: &[u16]) -> Option<String> {
+    use windows::Win32::Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW};
+    let mut dd = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+    // SAFETY: `adapter_device` is a NUL-terminated buffer from GetMonitorInfoW; `dd` is sized.
+    let ok = unsafe { EnumDisplayDevicesW(PCWSTR(adapter_device.as_ptr()), 0, &mut dd, EDD_GET_DEVICE_INTERFACE_NAME) };
+    let len = dd.DeviceID.iter().position(|&c| c == 0).unwrap_or(dd.DeviceID.len());
+    (ok.as_bool() && len > 0).then(|| String::from_utf16_lossy(&dd.DeviceID[..len]))
 }
 
 unsafe extern "system" fn monitor_proc(
@@ -53,6 +71,8 @@ unsafe extern "system" fn monitor_proc(
     _rc: *mut RECT,
     lparam: LPARAM,
 ) -> windows::core::BOOL {
+    // SAFETY: `lparam` is the `&mut Vec` `monitors()` passed to
+    // EnumDisplayMonitors, which only calls this before it returns.
     unsafe {
         let v = &mut *(lparam.0 as *mut Vec<windows::Win32::Graphics::Gdi::HMONITOR>);
         v.push(hmon);
@@ -62,16 +82,33 @@ unsafe extern "system" fn monitor_proc(
 
 fn monitor_info(hmon: windows::Win32::Graphics::Gdi::HMONITOR) -> Monitor {
     unsafe {
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(hmon, &mut info);
+        let mut ex = windows::Win32::Graphics::Gdi::MONITORINFOEXW::default();
+        ex.monitorInfo.cbSize = size_of::<windows::Win32::Graphics::Gdi::MONITORINFOEXW>() as u32;
+        let _ = GetMonitorInfoW(hmon, &mut ex as *mut _ as *mut MONITORINFO);
+        let info = ex.monitorInfo;
+        let device_id = monitor_device_path(&ex.szDevice).map_or(0, |p| stable_hash(p.to_lowercase().into_bytes()));
         let (mut dx, mut dy) = (96u32, 96u32);
-        let r = windows::Win32::UI::HiDpi::GetDpiForMonitor(hmon, windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let r = windows::Win32::UI::HiDpi::GetDpiForMonitor(
+            hmon,
+            windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI,
+            &mut dx,
+            &mut dy,
+        );
         let _ = r;
         let (mut rx, mut ry) = (0u32, 0u32);
-        if windows::Win32::UI::HiDpi::GetDpiForMonitor(hmon, windows::Win32::UI::HiDpi::MDT_RAW_DPI, &mut rx, &mut ry).is_err() {
+        if windows::Win32::UI::HiDpi::GetDpiForMonitor(hmon, windows::Win32::UI::HiDpi::MDT_RAW_DPI, &mut rx, &mut ry)
+            .is_err()
+        {
             rx = 0;
         }
-        Monitor { handle: hmon.0 as isize, rect: info.rcMonitor, work: info.rcWork, scale: dx as f32 / 96.0, raw_dpi: rx as f32 }
+        Monitor {
+            handle: hmon.0 as isize,
+            rect: info.rcMonitor,
+            work: info.rcWork,
+            scale: dx as f32 / 96.0,
+            raw_dpi: rx as f32,
+            device_id,
+        }
     }
 }
 
@@ -79,7 +116,12 @@ fn monitor_info(hmon: windows::Win32::Graphics::Gdi::HMONITOR) -> Monitor {
 pub fn monitors() -> Vec<Monitor> {
     let mut v: Vec<windows::Win32::Graphics::Gdi::HMONITOR> = Vec::new();
     unsafe {
-        let _ = windows::Win32::Graphics::Gdi::EnumDisplayMonitors(None, None, Some(monitor_proc), LPARAM(&mut v as *mut _ as isize));
+        let _ = windows::Win32::Graphics::Gdi::EnumDisplayMonitors(
+            None,
+            None,
+            Some(monitor_proc),
+            LPARAM(&mut v as *mut _ as isize),
+        );
     }
     v.into_iter().map(monitor_info).collect()
 }
@@ -89,17 +131,12 @@ pub fn cursor_monitor() -> isize {
     unsafe {
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
-        windows::Win32::Graphics::Gdi::MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY).0 as isize
+        MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY).0 as isize
     }
 }
 
 pub fn monitor_handle_of(h: Hwnd) -> isize {
     unsafe { MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST).0 as isize }
-}
-
-#[allow(dead_code)]
-pub fn primary_monitor() -> Monitor {
-    unsafe { monitor_info(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)) }
 }
 
 pub fn monitor_of(h: Hwnd) -> Monitor {
@@ -118,12 +155,7 @@ pub fn client_insets(h: Hwnd) -> (i32, i32, i32, i32) {
         }
         let mut origin = POINT::default();
         let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd(h), &mut origin);
-        (
-            origin.x - wr.left,
-            origin.y - wr.top,
-            wr.right - (origin.x + cr.right),
-            wr.bottom - (origin.y + cr.bottom),
-        )
+        (origin.x - wr.left, origin.y - wr.top, wr.right - (origin.x + cr.right), wr.bottom - (origin.y + cr.bottom))
     }
 }
 
@@ -147,11 +179,7 @@ pub fn place_topmost(h: Hwnd, x: i32, y: i32, w: i32, height: i32, show: bool) {
             4,
         );
         let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
-        SetWindowLongPtrW(
-            hwnd(h),
-            GWL_EXSTYLE,
-            ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_TOPMOST.0 as isize),
-        );
+        SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, ex | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_TOPMOST.0 as isize));
         let mut flags = SWP_NOACTIVATE | SWP_FRAMECHANGED;
         if show {
             flags |= SWP_SHOWWINDOW;
@@ -176,15 +204,7 @@ pub fn place_topmost(h: Hwnd, x: i32, y: i32, w: i32, height: i32, show: bool) {
 pub fn set_client_bounds(h: Hwnd, x: i32, y: i32, w: i32, height: i32) {
     let (l, t, r, b) = client_insets(h);
     unsafe {
-        let _ = SetWindowPos(
-            hwnd(h),
-            None,
-            x - l,
-            y - t,
-            w + l + r,
-            height + t + b,
-            SWP_NOACTIVATE | SWP_NOZORDER,
-        );
+        let _ = SetWindowPos(hwnd(h), None, x - l, y - t, w + l + r, height + t + b, SWP_NOACTIVATE | SWP_NOZORDER);
     }
 }
 
@@ -226,7 +246,9 @@ pub fn force_foreground(h: Hwnd) {
         }
         let fg_thread = GetWindowThreadProcessId(fg, None);
         let me = GetCurrentThreadId();
-        let attached = fg_thread != 0 && fg_thread != me && windows::Win32::System::Threading::AttachThreadInput(me, fg_thread, true).as_bool();
+        let attached = fg_thread != 0
+            && fg_thread != me
+            && windows::Win32::System::Threading::AttachThreadInput(me, fg_thread, true).as_bool();
         let _ = SetForegroundWindow(target);
         let _ = BringWindowToTop(target);
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(target));
@@ -241,14 +263,19 @@ pub fn force_foreground(h: Hwnd) {
 // don't cover the bar.
 // ---------------------------------------------------------------------------
 
+/// Our registered appbars (unregistered on exit).
 static APPBARS: Mutex<Vec<Hwnd>> = Mutex::new(Vec::new());
 
-/// Registers `h` as a bottom appbar of `height_px` physical pixels on `mon`.
 /// Physical pixels maximized windows may extend under the bar: their 1px
 /// bottom border then sits behind the bar instead of drawing a line on top of it.
 const APPBAR_OVERLAP_PX: i32 = 2;
 
-pub fn register_appbar(h: Hwnd, height_px: i32, mon: RECT) -> RECT {
+/// Registers `h` as a bottom appbar of `height_px` physical pixels on `mon`,
+/// so the work area (where maximized windows go) ends at the bar's top.
+///
+/// The bar never moves, so appbar notifications (`uCallbackMessage`) aren't
+/// handled; monitor changes restart caelum instead.
+pub fn register_appbar(h: Hwnd, height_px: i32, mon: RECT) {
     let height_px = (height_px - APPBAR_OVERLAP_PX).max(1);
     unsafe {
         let mut abd = APPBARDATA {
@@ -263,19 +290,14 @@ pub fn register_appbar(h: Hwnd, height_px: i32, mon: RECT) -> RECT {
         SHAppBarMessage(ABM_QUERYPOS, &mut abd);
         abd.rc.top = abd.rc.bottom - height_px;
         SHAppBarMessage(ABM_SETPOS, &mut abd);
-        APPBARS.lock().unwrap().push(h);
-        abd.rc
+        super::lock(&APPBARS).push(h);
     }
 }
 
 pub fn unregister_appbar() {
-    for h in APPBARS.lock().unwrap().drain(..) {
+    for h in super::lock(&APPBARS).drain(..) {
         unsafe {
-            let mut abd = APPBARDATA {
-                cbSize: size_of::<APPBARDATA>() as u32,
-                hWnd: hwnd(h),
-                ..Default::default()
-            };
+            let mut abd = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd(h), ..Default::default() };
             SHAppBarMessage(ABM_REMOVE, &mut abd);
         }
     }
@@ -300,11 +322,8 @@ fn taskbar_state() -> u32 {
 
 fn set_taskbar_state(state: u32) {
     unsafe {
-        let mut abd = APPBARDATA {
-            cbSize: size_of::<APPBARDATA>() as u32,
-            lParam: LPARAM(state as isize),
-            ..Default::default()
-        };
+        let mut abd =
+            APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, lParam: LPARAM(state as isize), ..Default::default() };
         if let Some(tray) = explorer_tray() {
             abd.hWnd = tray;
         }
@@ -363,7 +382,6 @@ pub fn hide_taskbar() {
 }
 
 /// Called periodically: explorer re-shows the taskbar after restarts.
-/// Called periodically: explorer re-shows the taskbar after restarts.
 pub fn enforce_taskbar_hidden() {
     for_each_taskbar(|h| unsafe {
         if IsWindowVisible(h).as_bool() {
@@ -374,11 +392,7 @@ pub fn enforce_taskbar_hidden() {
 
 pub fn restore_taskbar() {
     let t = std::time::Instant::now();
-    let log = |m: &str| {
-        if std::env::var_os("CAELUM_DEBUG").is_some() {
-            eprintln!("restore [{:?}] {m}", t.elapsed());
-        }
-    };
+    let log = |m: &str| log::debug!("restore [{:?}] {m}", t.elapsed());
     let path = restore_file();
     log(&format!("file {path:?}"));
     let original = std::fs::read_to_string(&path).ok().and_then(|s| s.trim().parse::<u32>().ok());
@@ -439,7 +453,7 @@ pub fn fullscreen_monitor(own: &[Hwnd]) -> Option<isize> {
 
 /// The edge curve: a tapered superellipse (exponent `taper`, default 0.5). It runs almost
 /// straight up the screen edge, bends tightly in the corner and fades into a
-/// long flat tail along the bar â€” thick in the corner, hair-thin at the ends,
+/// long flat tail along the bar — thick in the corner, hair-thin at the ends,
 /// meeting both edges tangentially. Points go from the bar end (cw, ch) up to
 /// the screen edge (0, 0). Shared by the renderer and the click region.
 pub fn edge_curve(cw: f32, ch: f32, taper: f32, samples: usize) -> Vec<(f32, f32)> {
@@ -481,7 +495,10 @@ pub fn set_bar_region(h: Hwnd, w: i32, cw: i32, ch: i32, taper: f32, bar: i32) {
         // Region coordinates are relative to the window rect, not the client area.
         let (l, t, _, _) = client_insets(h);
         let _ = OffsetRgn(rgn, l, t);
-        let _ = SetWindowRgn(hwnd(h), Some(rgn), true);
+        // on success Windows owns the region; otherwise it's ours to free
+        if SetWindowRgn(hwnd(h), Some(rgn), true) == 0 {
+            let _ = DeleteObject(rgn.into());
+        }
     }
 }
 
@@ -513,16 +530,22 @@ pub fn set_accent(h: Hwnd, blur: bool) {
         let Ok(user32) = windows::Win32::System::LibraryLoader::GetModuleHandleW(w!("user32.dll")) else {
             return;
         };
-        let Some(f) = windows::Win32::System::LibraryLoader::GetProcAddress(user32, windows::core::s!("SetWindowCompositionAttribute")) else {
+        let Some(f) = windows::Win32::System::LibraryLoader::GetProcAddress(
+            user32,
+            windows::core::s!("SetWindowCompositionAttribute"),
+        ) else {
             return;
         };
-        let f: SetWca = std::mem::transmute(f);
+        // SAFETY: SetWindowCompositionAttribute (undocumented, in user32 since
+        // Windows 7) has exactly the `SetWca` signature; `data` and `policy`
+        // outlive the call.
+        let f = std::mem::transmute::<unsafe extern "system" fn() -> isize, SetWca>(f);
         // 3 = ACCENT_ENABLE_BLURBEHIND (plain blur, no acrylic noise/luminosity)
         // 2 = ACCENT_ENABLE_TRANSPARENTGRADIENT with a fully transparent color
         // Blur: acrylic (4) with an almost clear tint. (Plain blur-behind, 3,
         // renders black behind DirectComposition windows like gpui's.)
         // No blur: transparent gradient (2) with flags = 2, i.e. "use our fully
-        // transparent color" â€” without the flag DWM fills with the accent color.
+        // transparent color" — without the flag DWM fills with the accent color.
         let mut policy = if blur {
             AccentPolicy { state: 4, flags: 0, gradient: 0x0800_0000, animation: 0 }
         } else {
@@ -533,6 +556,23 @@ pub fn set_accent(h: Hwnd, blur: bool) {
             data: &mut policy as *mut _ as *mut _,
             size: size_of::<AccentPolicy>(),
         };
-        f(hwnd(h), &mut data);
+        let _ = f(hwnd(h), &mut data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::edge_curve;
+
+    #[test]
+    fn edge_curve_runs_from_the_bar_to_the_screen_edge() {
+        let pts = edge_curve(130.0, 120.0, 0.35, 64);
+        assert_eq!(pts.len(), 65);
+        let (x0, y0) = pts[0];
+        let (x1, y1) = *pts.last().unwrap();
+        assert!((x0 - 130.0).abs() < 1e-3 && (y0 - 120.0).abs() < 1e-3, "starts at the bar end");
+        assert!(x1.abs() < 1e-3 && y1.abs() < 1e-3, "ends at the top of the screen edge");
+        // monotonic: x shrinks while y climbs
+        assert!(pts.windows(2).all(|w| w[1].0 <= w[0].0 + 1e-4 && w[1].1 <= w[0].1 + 1e-4));
     }
 }

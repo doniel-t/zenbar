@@ -6,7 +6,6 @@ use gpui::{Hsla, Rgba, rgb, rgba};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const FONT: &str = "Segoe UI Variable Display";
-pub const FONT_TEXT: &str = "Segoe UI Variable Text";
 pub const ICONS: &str = "Segoe Fluent Icons";
 
 pub fn c(hex: u32) -> Rgba {
@@ -24,7 +23,7 @@ pub enum Theme {
     Default,
     Midnight,
     Rose,
-    /// Midnight's colors plus the portfolio's dithered waves and block reveal. 
+    /// Midnight's colors plus the portfolio's dithered waves and block reveal.
     Retro,
 }
 
@@ -277,10 +276,9 @@ pub mod icon {
     pub const CALENDAR: &str = "\u{E787}";
     pub const CHEVRON_L: &str = "\u{E76B}";
     pub const CHEVRON_R: &str = "\u{E76C}";
-    pub const BATTERY_CHARGING: &str = "\u{EA93}";
     pub const SPARKLE: &str = "\u{ED54}";
+    pub const WARNING: &str = "\u{E7BA}";
     pub const APPS: &str = "\u{ECAA}";
-    pub const EXIT: &str = "\u{E7E8}";
     pub const ETHERNET: &str = "\u{E839}";
     pub const SETTINGS: &str = "\u{E713}";
     pub const KEYBOARD: &str = "\u{E765}";

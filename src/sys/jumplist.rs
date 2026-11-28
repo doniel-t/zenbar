@@ -17,9 +17,13 @@ use gpui::RenderImage;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_IsDestListSeparator, PKEY_Title};
+use windows::Win32::Storage::EnhancedStorage::{
+    PKEY_AppUserModel_ID, PKEY_AppUserModel_IsDestListSeparator, PKEY_Title,
+};
 use windows::Win32::System::Com::StructuredStorage::{PropVariantToBoolean, PropVariantToStringAlloc};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, IPersistStream, STGM_READ};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, IPersistStream, STGM_READ,
+};
 use windows::Win32::UI::Shell::Common::IObjectArray;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::*;
@@ -89,7 +93,9 @@ unsafe fn link_icon(link: &IShellLinkW, target: &str) -> Option<Arc<RenderImage>
         if path.is_empty() {
             return None;
         }
-        let expanded = std::env::var("SystemRoot").map(|r| path.replace("%SystemRoot%", &r).replace("%systemroot%", &r)).unwrap_or(path);
+        let expanded = std::env::var("SystemRoot")
+            .map(|r| path.replace("%SystemRoot%", &r).replace("%systemroot%", &r))
+            .unwrap_or(path);
         let mut large = [HICON::default()];
         let n = ExtractIconExW(&HSTRING::from(expanded.as_str()), index, Some(large.as_mut_ptr()), None, 1);
         if n == 0 || large[0].is_invalid() {
@@ -139,13 +145,12 @@ unsafe fn links_in(file: &Path) -> Vec<Option<(String, IShellLinkW, String, Stri
                 continue;
             }
             let store: Option<IPropertyStore> = link.cast().ok();
-            if let Some(st) = &store {
-                if let Ok(v) = st.GetValue(&PKEY_AppUserModel_IsDestListSeparator) {
-                    if PropVariantToBoolean(&v).map(|b| b.as_bool()).unwrap_or(false) {
-                        out.push(None);
-                        continue;
-                    }
-                }
+            if let Some(st) = &store
+                && let Ok(v) = st.GetValue(&PKEY_AppUserModel_IsDestListSeparator)
+                && PropVariantToBoolean(&v).map(|b| b.as_bool()).unwrap_or(false)
+            {
+                out.push(None);
+                continue;
             }
             let mut title = store.as_ref().and_then(|st| prop_string(st, &PKEY_Title)).unwrap_or_default();
             if title.is_empty() {
@@ -173,12 +178,11 @@ fn custom_destinations_dir() -> PathBuf {
 /// The AppUserModelID of a window, or of a shortcut.
 pub fn app_id(window: Option<isize>, lnk: Option<&str>) -> Option<String> {
     unsafe {
-        if let Some(h) = window {
-            if let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(h as *mut _)) {
-                if let Some(id) = prop_string(&store, &PKEY_AppUserModel_ID) {
-                    return Some(id);
-                }
-            }
+        if let Some(h) = window
+            && let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(h as *mut _))
+            && let Some(id) = prop_string(&store, &PKEY_AppUserModel_ID)
+        {
+            return Some(id);
         }
         if let Some(l) = lnk {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -217,19 +221,19 @@ pub fn load(stems: &[String], app_id: Option<&str>) -> JumpList {
     let mut recent = Vec::new();
     if let Some(id) = app_id {
         unsafe {
-            if let Ok(lists) = CoCreateInstance::<_, IApplicationDocumentLists>(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER) {
-                if lists.SetAppID(&HSTRING::from(id)).is_ok() {
-                    if let Ok(arr) = lists.GetList::<IObjectArray>(ADLT_RECENT, 6) {
-                        let n = arr.GetCount().unwrap_or(0);
-                        for i in 0..n {
-                            let Ok(item) = arr.GetAt::<IShellItem>(i) else { continue };
-                            let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take);
-                            let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take);
-                            if let (Some(name), Some(path)) = (name, path) {
-                                let icon = super::windows_list::shell_image(&path, 32);
-                                recent.push(JumpEntry { title: name, icon, action: JumpAction::File(path) });
-                            }
-                        }
+            if let Ok(lists) =
+                CoCreateInstance::<_, IApplicationDocumentLists>(&ApplicationDocumentLists, None, CLSCTX_INPROC_SERVER)
+                && lists.SetAppID(&HSTRING::from(id)).is_ok()
+                && let Ok(arr) = lists.GetList::<IObjectArray>(ADLT_RECENT, 6)
+            {
+                let n = arr.GetCount().unwrap_or(0);
+                for i in 0..n {
+                    let Ok(item) = arr.GetAt::<IShellItem>(i) else { continue };
+                    let name = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok().map(take);
+                    let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok().map(take);
+                    if let (Some(name), Some(path)) = (name, path) {
+                        let icon = super::windows_list::shell_image(&path, 32);
+                        recent.push(JumpEntry { title: name, icon, action: JumpAction::File(path) });
                     }
                 }
             }
@@ -250,7 +254,7 @@ impl JumpEntry {
     pub fn run(&self) {
         unsafe {
             match &self.action {
-                JumpAction::File(path) => super::pinned::launch(path),
+                JumpAction::File(path) => super::launch::open(path),
                 JumpAction::Link(link) => {
                     // run exactly what the link describes (target or shell item + args)
                     let (path, args) = link_target(link);

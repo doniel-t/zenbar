@@ -8,10 +8,11 @@ use std::sync::Arc;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY, SIIGBF_BIGGERSIZEOK};
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL as CoreBool, HSTRING, PWSTR};
 
@@ -45,12 +46,17 @@ fn parse_badge(title: &str) -> Option<u32> {
     (n > 0).then_some(n)
 }
 
+type Icon = Option<Arc<RenderImage>>;
+
 pub struct WindowTracker {
-    icon_cache: HashMap<String, (Option<Arc<RenderImage>>, Option<Arc<RenderImage>>)>,
+    /// Icons by exe path: (taskbar icon, colour icon).
+    icon_cache: HashMap<String, (Icon, Icon)>,
     aumids: HashMap<isize, Option<String>>,
 }
 
 unsafe extern "system" fn enum_proc(h: HWND, lparam: LPARAM) -> CoreBool {
+    // SAFETY: `lparam` is the `&mut Vec` passed to EnumWindows, which only
+    // calls this before it returns.
     unsafe {
         let v = &mut *(lparam.0 as *mut Vec<HWND>);
         v.push(h);
@@ -60,9 +66,7 @@ unsafe extern "system" fn enum_proc(h: HWND, lparam: LPARAM) -> CoreBool {
 
 fn is_cloaked(h: HWND) -> bool {
     let mut cloaked: u32 = 0;
-    unsafe {
-        DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4).is_ok() && cloaked != 0
-    }
+    unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4).is_ok() && cloaked != 0 }
 }
 
 fn window_text(h: HWND) -> String {
@@ -141,7 +145,15 @@ pub fn shell_image(parsing_name: &str, size: i32) -> Option<Arc<RenderImage>> {
 fn window_icon(h: HWND) -> Option<Arc<RenderImage>> {
     unsafe {
         let mut result: usize = 0;
-        let _ = SendMessageTimeoutW(h, WM_GETICON, WPARAM(ICON_BIG as usize), LPARAM(0), SMTO_ABORTIFHUNG, 50, Some(&mut result));
+        let _ = SendMessageTimeoutW(
+            h,
+            WM_GETICON,
+            WPARAM(ICON_BIG as usize),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            50,
+            Some(&mut result),
+        );
         let mut icon = result;
         if icon == 0 {
             icon = GetClassLongPtrW(h, GCLP_HICON);
@@ -154,10 +166,7 @@ fn window_icon(h: HWND) -> Option<Arc<RenderImage>> {
 }
 
 pub fn pretty_app_name(exe: &str) -> String {
-    let stem = std::path::Path::new(exe)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let stem = std::path::Path::new(exe).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut c = stem.chars();
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
@@ -208,10 +217,10 @@ impl WindowTracker {
                     continue;
                 }
                 let mut exe = process_path(pid).unwrap_or_default();
-                if exe.to_ascii_lowercase().ends_with("applicationframehost.exe") {
-                    if let Some(child) = uwp_child_pid(h, pid).and_then(process_path) {
-                        exe = child;
-                    }
+                if exe.to_ascii_lowercase().ends_with("applicationframehost.exe")
+                    && let Some(child) = uwp_child_pid(h, pid).and_then(process_path)
+                {
+                    exe = child;
                 }
                 let (icon, icon_color) = match self.icon_cache.get(&exe) {
                     Some(i) => i.clone(),
@@ -228,7 +237,9 @@ impl WindowTracker {
                 let aumid = self
                     .aumids
                     .entry(h.0 as isize)
-                    .or_insert_with(|| super::jumplist::app_id(Some(h.0 as isize), None).or_else(|| package_app_id(pid)))
+                    .or_insert_with(|| {
+                        super::jumplist::app_id(Some(h.0 as isize), None).or_else(|| package_app_id(pid))
+                    })
                     .clone();
                 out.push(WinInfo {
                     aumid,

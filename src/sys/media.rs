@@ -6,8 +6,7 @@ use image::{Frame, ImageFormat};
 use std::sync::Arc;
 use std::time::Instant;
 use windows::Media::Control::{
-    GlobalSystemMediaTransportControlsSession as Session,
-    GlobalSystemMediaTransportControlsSessionManager as Manager,
+    GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 use windows::Storage::Streams::DataReader;
@@ -27,18 +26,36 @@ pub struct Media {
     pub duration: f32,
     pub sampled_at: Instant,
     pub cover: Option<Arc<MediaCover>>,
-    pub source: String,
 }
 
 impl Media {
     /// Position extrapolated to now, for a smoothly moving progress bar.
     pub fn position_now(&self) -> f32 {
-        let p = if self.playing {
-            self.position + self.sampled_at.elapsed().as_secs_f32()
-        } else {
-            self.position
-        };
+        let p = if self.playing { self.position + self.sampled_at.elapsed().as_secs_f32() } else { self.position };
         if self.duration > 0.0 { p.min(self.duration) } else { p }
+    }
+}
+
+/// Whether a new media poll is worth an update. While something plays it is
+/// (the progress moves); otherwise only when anything changed, so an idle
+/// player doesn't re-render every bar every second.
+pub fn worth_sending(old: Option<&Media>, new: Option<&Media>) -> bool {
+    match (old, new) {
+        (None, None) => false,
+        (Some(a), Some(b)) if !a.playing && !b.playing => {
+            let same_cover = match (&a.cover, &b.cover) {
+                (Some(x), Some(y)) => Arc::ptr_eq(x, y),
+                (None, None) => true,
+                _ => false,
+            };
+            !(same_cover
+                && a.title == b.title
+                && a.artist == b.artist
+                && a.album == b.album
+                && a.position == b.position
+                && a.duration == b.duration)
+        }
+        _ => true,
     }
 }
 
@@ -78,11 +95,8 @@ impl MediaWatcher {
         }
         let artist = props.Artist().map(|h| h.to_string()).unwrap_or_default();
         let album = props.AlbumTitle().map(|h| h.to_string()).unwrap_or_default();
-        let playing = s
-            .GetPlaybackInfo()
-            .and_then(|i| i.PlaybackStatus())
-            .map(|st| st == Status::Playing)
-            .unwrap_or(false);
+        let playing =
+            s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|st| st == Status::Playing).unwrap_or(false);
         let (mut position, mut duration) = (0.0, 0.0);
         let mut sampled_at = Instant::now();
         if let Ok(tl) = s.GetTimelineProperties() {
@@ -97,25 +111,13 @@ impl MediaWatcher {
                 }
             }
         }
-        let source = s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
-
         let key = format!("{title}\u{1}{artist}\u{1}{album}");
         if key != self.last_key {
             self.last_key = key;
             self.last_cover = props.Thumbnail().ok().and_then(|t| read_thumbnail(&t));
         }
 
-        Some(Media {
-            title,
-            artist,
-            album,
-            playing,
-            position,
-            duration,
-            sampled_at,
-            cover: self.last_cover.clone(),
-            source,
-        })
+        Some(Media { title, artist, album, playing, position, duration, sampled_at, cover: self.last_cover.clone() })
     }
 
     pub fn command(&self, cmd: MediaCmd) {
@@ -171,14 +173,7 @@ fn read_thumbnail(r: &windows::Storage::Streams::IRandomAccessStreamReference) -
     } else {
         // Crop before layout so the circular mask covers the actual image bounds.
         let side = width.min(height);
-        let crop = image::imageops::crop_imm(
-            &pixels,
-            (width - side) / 2,
-            (height - side) / 2,
-            side,
-            side,
-        )
-        .to_image();
+        let crop = image::imageops::crop_imm(&pixels, (width - side) / 2, (height - side) / 2, side, side).to_image();
         Some(Arc::new(RenderImage::new(smallvec::smallvec![Frame::new(crop)])))
     };
     let original = Arc::new(RenderImage::new(smallvec::smallvec![Frame::new(pixels)]));

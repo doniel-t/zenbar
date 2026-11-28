@@ -14,7 +14,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::Win32::Foundation::POINT;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const ID_TASKMGR: u32 = 1;
@@ -80,12 +79,22 @@ fn quick_items(q: Quick) -> &'static [Option<(&'static str, &'static str, &'stat
 
 pub enum MenuKind {
     /// The music pill: transport controls.
-    Media { playing: bool },
+    Media {
+        playing: bool,
+    },
     Quick(Quick),
-    Taskbar { monitor: usize },
+    Taskbar {
+        monitor: usize,
+    },
     /// An app icon: its windows, its pinned shortcut (if pinned), its exe,
     /// its display name and the exe stems that identify it.
-    App { windows: Vec<Hwnd>, lnk: Option<String>, exe: Option<String>, name: String, stems: Vec<String> },
+    App {
+        windows: Vec<Hwnd>,
+        lnk: Option<String>,
+        exe: Option<String>,
+        name: String,
+        stems: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,11 +131,13 @@ impl std::fmt::Debug for MenuData {
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
-static PENDING: Mutex<Option<HashMap<u64, flume::Sender<Option<u32>>>>> = Mutex::new(None);
+/// Menus waiting for the UI's answer, by token.
+static PENDING: std::sync::LazyLock<Mutex<HashMap<u64, flume::Sender<Option<u32>>>>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// The UI's answer for menu `token` (None = dismissed).
 pub fn pick(token: u64, id: Option<u32>) {
-    if let Some(tx) = PENDING.lock().unwrap().get_or_insert_with(HashMap::new).remove(&token) {
+    if let Some(tx) = super::lock(&PENDING).remove(&token) {
         let _ = tx.send(id);
     }
 }
@@ -137,11 +148,29 @@ fn item(id: u32, icon: &'static str, label: &str, enabled: bool, checked: bool) 
 }
 
 fn sep() -> MenuItem {
-    MenuItem { id: 0, label: String::new(), enabled: false, checked: false, separator: true, header: false, danger: false, icon: "" }
+    MenuItem {
+        id: 0,
+        label: String::new(),
+        enabled: false,
+        checked: false,
+        separator: true,
+        header: false,
+        danger: false,
+        icon: "",
+    }
 }
 
 fn header(label: &str) -> MenuItem {
-    MenuItem { id: 0, label: label.into(), enabled: false, checked: false, separator: false, header: true, danger: false, icon: "" }
+    MenuItem {
+        id: 0,
+        label: label.into(),
+        enabled: false,
+        checked: false,
+        separator: false,
+        header: true,
+        danger: false,
+        icon: "",
+    }
 }
 
 /// Collapse repeated separators and trim them from the ends.
@@ -161,8 +190,8 @@ fn tidy(items: Vec<(MenuItem, Option<Arc<RenderImage>>)>) -> Vec<(MenuItem, Opti
 
 /// Builds the menu, asks the UI to show it, then executes the pick.
 pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
-    std::thread::spawn(move || unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let spawned = std::thread::Builder::new().name("caelum-menu".into()).spawn(move || unsafe {
+        super::com::init_sta();
         let mut items: Vec<(MenuItem, Option<Arc<RenderImage>>)> = Vec::new();
         let mut jump: Option<JumpList> = None;
 
@@ -232,7 +261,8 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
                 match windows.len() {
                     0 => {}
                     1 => items.push((item(ID_CLOSE, glyph::CLOSE, "Close window", true, false), None)),
-                    n => items.push((item(ID_CLOSE_ALL, glyph::CLOSE, &format!("Close all {n} windows"), true, false), None)),
+                    n => items
+                        .push((item(ID_CLOSE_ALL, glyph::CLOSE, &format!("Close all {n} windows"), true, false), None)),
                 }
             }
         }
@@ -244,7 +274,7 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
         // hand the menu to the UI and wait for the choice
         let token = NEXT.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = flume::bounded(1);
-        PENDING.lock().unwrap().get_or_insert_with(HashMap::new).insert(token, tx);
+        super::lock(&PENDING).insert(token, tx);
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let (items, images): (Vec<MenuItem>, Vec<Option<Arc<RenderImage>>>) = items.into_iter().unzip();
@@ -268,15 +298,15 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
             }
             (MenuKind::Quick(q), Some(c)) => {
                 if let Some(Some((_, _, target))) = quick_items(*q).get(c.wrapping_sub(QUICK_FIRST) as usize) {
-                    super::pinned::launch(target);
+                    super::launch::open(target);
                 }
             }
             (MenuKind::Taskbar { monitor, .. }, Some(c)) => match c {
-                ID_TASKMGR => super::pinned::launch("taskmgr.exe"),
+                ID_TASKMGR => super::launch::open("taskmgr.exe"),
                 ID_SETTINGS => {
                     let _ = updates.send(Update::OpenTaskbarSettings(*monitor));
                 }
-                ID_WINDOWS_SETTINGS => super::pinned::launch("ms-settings:taskbar"),
+                ID_WINDOWS_SETTINGS => super::launch::open("ms-settings:taskbar"),
                 ID_QUIT => {
                     let _ = updates.send(Update::Quit);
                 }
@@ -294,7 +324,7 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
                 }
                 ID_LAUNCH => {
                     if let Some(t) = lnk.as_ref().or(exe.as_ref()) {
-                        super::pinned::launch(t);
+                        super::launch::open(t);
                     }
                 }
                 ID_PIN => {
@@ -313,4 +343,30 @@ pub fn show(kind: MenuKind, updates: flume::Sender<Update>) {
             },
         }
     });
+    if let Err(e) = spawned {
+        log::error!("could not start a menu thread: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(items: &[(MenuItem, Option<Arc<RenderImage>>)]) -> Vec<String> {
+        items.iter().map(|(i, _)| if i.separator { "-".into() } else { i.label.clone() }).collect()
+    }
+
+    #[test]
+    fn tidy_collapses_and_trims_separators() {
+        let a = item(1, "", "a", true, false);
+        let b = item(2, "", "b", true, false);
+        let items = vec![(sep(), None), (a, None), (sep(), None), (sep(), None), (b, None), (sep(), None)];
+        assert_eq!(labels(&tidy(items)), ["a", "-", "b"]);
+    }
+
+    #[test]
+    fn destructive_entries_are_marked() {
+        assert!(item(ID_QUIT, "", "Quit", true, false).danger);
+        assert!(!item(ID_LAUNCH, "", "Open", true, false).danger);
+    }
 }

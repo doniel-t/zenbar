@@ -13,7 +13,6 @@ use gpui::RenderImage;
 use std::collections::VecDeque;
 use std::os::windows::process::CommandExt;
 use std::sync::Arc;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Shell::*;
 use windows::core::{HSTRING, Interface};
 
@@ -72,6 +71,8 @@ pub enum ClipReq {
     Load,
     Use(String),
     Delete(String),
+    /// Put a file on the clipboard (with this window as the clipboard owner).
+    CopyFile(String, isize),
 }
 
 pub struct Services {
@@ -92,9 +93,7 @@ fn spawn_thumbs(updates: flume::Sender<Update>) -> flume::Sender<ThumbReq> {
     std::thread::Builder::new()
         .name("caelum-thumbs".into())
         .spawn(move || {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            }
+            super::com::init_sta();
             // newest requests first: what's on screen now beats what was scrolled past
             let mut queue: VecDeque<String> = VecDeque::new();
             // image sizes by path, kept while the file is unchanged
@@ -209,7 +208,9 @@ fn list_reactions(dir: &str, sizes: &mut SizeCache) -> Vec<Reaction> {
     let root = std::path::PathBuf::from(dir);
     let mut out = Vec::new();
     walk(&root, &root, &mut out, sizes);
-    out.sort_by(|a, b| (a.folder.to_lowercase(), a.name.to_lowercase()).cmp(&(b.folder.to_lowercase(), b.name.to_lowercase())));
+    out.sort_by(|a, b| {
+        (a.folder.to_lowercase(), a.name.to_lowercase()).cmp(&(b.folder.to_lowercase(), b.name.to_lowercase()))
+    });
     out
 }
 
@@ -224,12 +225,12 @@ fn spawn_clip(updates: flume::Sender<Update>) -> flume::Sender<ClipReq> {
             // The clipboard is a single-threaded WinRT class: from an MTA
             // thread every call fails with 0x8000001D ("activating a
             // single-threaded class from MTA is not supported").
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            }
+            super::com::init_sta();
             let mut items: Vec<(String, ClipboardHistoryItem)> = Vec::new();
             while let Ok(req) = rx.recv() {
-                let find = |items: &[(String, ClipboardHistoryItem)], id: &str| items.iter().find(|(i, _)| i == id).map(|(_, it)| it.clone());
+                let find = |items: &[(String, ClipboardHistoryItem)], id: &str| {
+                    items.iter().find(|(i, _)| i == id).map(|(_, it)| it.clone())
+                };
                 match req {
                     ClipReq::Load => {
                         let res = load_history();
@@ -239,6 +240,11 @@ fn spawn_clip(updates: flume::Sender<Update>) -> flume::Sender<ClipReq> {
                         });
                         if updates.send(Update::ClipHistory(entries)).is_err() {
                             break;
+                        }
+                    }
+                    ClipReq::CopyFile(path, owner) => {
+                        if !copy_file(&path, owner) {
+                            log::warn!("could not copy {path:?} to the clipboard");
                         }
                     }
                     ClipReq::Use(id) => {
@@ -312,7 +318,7 @@ fn clip_bitmap(content: &windows::ApplicationModel::DataTransfer::DataPackageVie
     let img = image::load_from_memory(&bytes).ok()?.thumbnail(THUMB_PX as u32, THUMB_PX as u32).to_rgba8();
     let (w, h) = img.dimensions();
     let mut bgra = img.into_raw();
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     super::icons::render_image(w, h, bgra, None)
@@ -326,9 +332,7 @@ fn spawn_jisho(updates: flume::Sender<Update>) -> flume::Sender<(String, String)
         .name("caelum-jisho".into())
         .spawn(move || {
             // the IME's reading lookup (romaji) is single-threaded COM
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            }
+            super::com::init_sta();
             while let Ok(mut req) = rx.recv() {
                 // wait for typing to settle, then answer only the newest query
                 loop {
@@ -344,7 +348,9 @@ fn spawn_jisho(updates: flume::Sender<Update>) -> flume::Sender<(String, String)
                 }
                 let (q, key) = req;
                 // the translation first: it's the quicker answer
-                if !key.trim().is_empty() && updates.send(Update::Translation(q.clone(), translate(&q, key.trim()))).is_err() {
+                if !key.trim().is_empty()
+                    && updates.send(Update::Translation(q.clone(), translate(&q, key.trim()))).is_err()
+                {
                     break;
                 }
                 let words = lookup(&q);
@@ -370,17 +376,22 @@ fn translate(q: &str, key: &str) -> Result<Translation, String> {
     let target = if is_japanese(q) { "EN-US" } else { "JA" };
     let host = if key.ends_with(":fx") { "api-free.deepl.com" } else { "api.deepl.com" };
     let body = serde_json::json!({ "text": [q], "target_lang": target }).to_string();
+    // The request goes to curl as a config file on stdin, so the API key never
+    // shows up in the process list (command lines are readable by every app).
+    let request = format!(
+        "url = \"https://{host}/v2/translate\"\nrequest = \"POST\"\nheader = \"{}\"\nheader = \"Content-Type: application/json\"\ndata-binary = \"{}\"\n",
+        curl_quote(&format!("Authorization: DeepL-Auth-Key {key}")),
+        curl_quote(&body),
+    );
     let mut child = std::process::Command::new("curl.exe")
-        .args(["-s", "--max-time", "8", "-w", "\n%{http_code}", "-X", "POST"])
-        .arg(format!("https://{host}/v2/translate"))
-        .args(["-H", &format!("Authorization: DeepL-Auth-Key {key}"), "-H", "Content-Type: application/json", "--data-binary", "@-"])
+        .args(["-s", "--max-time", "8", "-w", "\n%{http_code}", "-K", "-"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .spawn()
         .map_err(|_| "Couldn't start curl.exe".to_string())?;
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(body.as_bytes());
+        let _ = stdin.write_all(request.as_bytes());
     }
     let out = child.wait_with_output().map_err(|_| "Couldn't reach DeepL".to_string())?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -410,6 +421,11 @@ fn translate(q: &str, key: &str) -> Result<Translation, String> {
         from: t["detected_source_language"].as_str().unwrap_or("?").to_string(),
         to: target.to_string(),
     })
+}
+
+/// A value for a curl config file line (`name = "value"`).
+fn curl_quote(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")
 }
 
 pub fn url_encode(s: &str) -> String {
@@ -472,20 +488,30 @@ fn lookup(q: &str) -> Vec<Word> {
 /// a chat or a folder), plus the picture itself for apps that only take
 /// images. GIFs and videos go as files only, so they keep moving.
 pub fn copy_file(path: &str, owner: isize) -> bool {
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
     use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 
-    unsafe fn global(bytes: &[u8]) -> Option<HGLOBAL> {
+    /// Puts `bytes` on the (open) clipboard as `format`. The clipboard owns
+    /// the memory once that worked; otherwise it's freed here.
+    unsafe fn put(format: u32, bytes: &[u8]) -> bool {
         unsafe {
-            let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
+            let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { return false };
             let p = GlobalLock(h) as *mut u8;
             if p.is_null() {
-                return None;
+                let _ = GlobalFree(Some(h));
+                return false;
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
             let _ = GlobalUnlock(h);
-            Some(h)
+            if SetClipboardData(format, Some(HANDLE(h.0))).is_ok() {
+                true
+            } else {
+                let _ = GlobalFree(Some(h));
+                false
+            }
         }
     }
 
@@ -497,7 +523,9 @@ pub fn copy_file(path: &str, owner: isize) -> bool {
         fNC: false.into(),
         fWide: true.into(),
     };
-    drop.extend_from_slice(unsafe { std::slice::from_raw_parts(&header as *const _ as *const u8, size_of::<DROPFILES>()) });
+    drop.extend_from_slice(unsafe {
+        std::slice::from_raw_parts(&header as *const _ as *const u8, size_of::<DROPFILES>())
+    });
     for u in path.encode_utf16().chain([0, 0]) {
         drop.extend_from_slice(&u.to_le_bytes());
     }
@@ -520,21 +548,14 @@ pub fn copy_file(path: &str, owner: isize) -> bool {
             return false;
         }
         let _ = EmptyClipboard();
-        let mut ok = false;
-        if let Some(h) = global(&drop) {
-            ok |= SetClipboardData(15 /* CF_HDROP */, Some(HANDLE(h.0))).is_ok();
-        }
+        let ok = put(15 /* CF_HDROP */, &drop);
         // paste as a copy, not a move
-        let effect = RegisterClipboardFormatW(windows::core::w!("Preferred DropEffect"));
-        if let Some(h) = global(&1u32.to_le_bytes()) {
-            let _ = SetClipboardData(effect, Some(HANDLE(h.0)));
+        put(RegisterClipboardFormatW(windows::core::w!("Preferred DropEffect")), &1u32.to_le_bytes());
+        if let Some(dib) = &dib {
+            put(8 /* CF_DIB */, dib);
         }
-        if let Some(h) = dib.as_deref().and_then(|d| global(d)) {
-            let _ = SetClipboardData(8 /* CF_DIB */, Some(HANDLE(h.0)));
-        }
-        if let Some(h) = png.as_deref().and_then(|d| global(d)) {
-            let fmt = RegisterClipboardFormatW(windows::core::w!("PNG"));
-            let _ = SetClipboardData(fmt, Some(HANDLE(h.0)));
+        if let Some(png) = &png {
+            put(RegisterClipboardFormatW(windows::core::w!("PNG")), png);
         }
         let _ = CloseClipboard();
         ok
@@ -557,7 +578,9 @@ fn dib_of(path: &str) -> Option<Vec<u8>> {
         ..Default::default()
     };
     let mut out = Vec::with_capacity(size_of::<BITMAPINFOHEADER>() + (w * h * 4) as usize);
-    out.extend_from_slice(unsafe { std::slice::from_raw_parts(&header as *const _ as *const u8, size_of::<BITMAPINFOHEADER>()) });
+    out.extend_from_slice(unsafe {
+        std::slice::from_raw_parts(&header as *const _ as *const u8, size_of::<BITMAPINFOHEADER>())
+    });
     for row in img.rows().rev() {
         for p in row {
             out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
@@ -566,32 +589,14 @@ fn dib_of(path: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-// ------------------------------------------------------------ small launches
-
-/// Start a program, app (`shell:AppsFolder\…`) or file elevated.
-pub fn run_as_admin(target: &str) {
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{PCWSTR, w};
-    unsafe {
-        ShellExecuteW(None, w!("runas"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-    }
-}
-
-/// The "Open with" dialog for a file.
-pub fn open_with(path: &str) {
-    let _ = std::process::Command::new("rundll32.exe").raw_arg(format!("shell32.dll,OpenAs_RunDLL {path}")).spawn();
-}
-
-/// Windows Terminal in a folder (plain cmd if it's missing).
-pub fn terminal(dir: &str) {
-    if std::process::Command::new("wt.exe").args(["-d", dir]).spawn().is_err() {
-        let _ = std::process::Command::new("cmd.exe").args(["/K", "cd", "/d", dir]).creation_flags(0x0000_0010).spawn();
-    }
-}
-
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn curl_quote_escapes() {
+        assert_eq!(super::curl_quote(r#"{"text":["a\\b"]}"#), r#"{\"text\":[\"a\\\\b\"]}"#);
+        assert_eq!(super::curl_quote("x\ny"), "x\\ny");
+    }
+
     /// Reaches DeepL: `cargo test --release --bin caelum deepl -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -605,10 +610,8 @@ mod tests {
     #[test]
     #[ignore]
     fn deepl_real_with_readings() {
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
-        }
-        let key = crate::config::Config::load().deepl_key;
+        crate::sys::com::init_sta();
+        let key = crate::config::Config::load().0.deepl_key;
         for q in ["今日はいい天気ですね", "I want to drink coffee"] {
             match super::translate(q, &key) {
                 Ok(t) => println!("{q} -> {} ({} -> {}) words={:?}", t.text, t.from, t.to, t.words),

@@ -1,0 +1,49 @@
+# An example caelum config. Copy what you need into
+# %USERPROFILE%\.config\caelum\config.toml (caelum creates that file on first
+# run and adds options it lacks, keeping your comments). Restart caelum
+# (`> restart` in the launcher) to apply changes.
+
+# ---- bar -------------------------------------------------------------------
+bar_height = 44.0          # logical pixels
+radius = 18.0              # corner radius of popouts
+corner_width = 130.0       # screen-edge curves: how far they run along the bar (0 = off)
+corner_height = 120.0      # …and how far they climb the screen edge
+corner_taper = 0.35        # 0.5 smooth sweep, lower = tighter bend, towards 1 = straighter
+hide_taskbar = true        # hide the native taskbar while caelum runs
+hide_on_fullscreen = true  # hide a monitor's bar behind fullscreen apps
+apps_per_monitor = true    # each dock lists only its monitor's windows
+clock_24h = true
+
+# ---- popouts ---------------------------------------------------------------
+blur = true                # blur the screen behind popouts
+dim = 0.05                 # darken it a little (0..1)
+previews = true            # live window previews when hovering app icons
+preview_delay_ms = 350
+
+# ---- launcher --------------------------------------------------------------
+launcher_hotkey = "win+space"   # e.g. "alt+space", "ctrl+shift+k", "win+f1"
+reaction_dir = '~\Pictures\Reaction Images'
+deepl_key = ""                  # DeepL API key for :j translations (free keys end in ":fx")
+
+# ---- dashboard -------------------------------------------------------------
+user_name = ""             # empty = your Windows account's name
+avatar = ""                # png / jpg; empty = avatar.png in the data folder
+weather_city = "Berlin"
+weather_lat = 52.52        # both 0 = no weather card data
+weather_lon = 13.405
+
+# ---- dock icons ------------------------------------------------------------
+icon_theme = true          # use icons from the data folder's icons\ (Papirus + your overrides)
+icon_grayscale = true      # black and white, the focused app in colour
+icon_mono = true           # prefer Papirus' monochrome icons
+
+# ---- the launcher's start page ---------------------------------------------
+# Apps by their Start menu name, or paths to folders / programs.
+# "Label | target" gives an item its own name.
+[[launcher_home]]
+title = "Apps"
+items = ["File Explorer", "Settings", "Terminal", "Code | Visual Studio Code"]
+
+[[launcher_home]]
+title = "Folders"
+items = ["Documents | ~\\Documents", "Downloads | ~\\Downloads", "Projects | ~\\Documents\\Projects"]

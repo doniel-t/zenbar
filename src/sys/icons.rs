@@ -43,15 +43,15 @@ pub unsafe fn bitmap_bgra(hbm: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
 /// Turns BGRA pixels into a gpui image (gpui wants BGRA internally).
 pub fn render_image(w: u32, h: u32, mut bgra: Vec<u8>, mask_bgra: Option<&[u8]>) -> Option<Arc<RenderImage>> {
     // Icons without an alpha channel: derive alpha from the AND mask.
-    let has_alpha = bgra.chunks_exact(4).any(|p| p[3] != 0);
+    let has_alpha = bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
     if !has_alpha {
-        for (i, px) in bgra.chunks_exact_mut(4).enumerate() {
+        for (i, px) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let transparent = mask_bgra.map(|m| m.get(i * 4).copied().unwrap_or(0) != 0).unwrap_or(false);
             px[3] = if transparent { 0 } else { 255 };
         }
     } else {
         // Shell images are premultiplied: un-premultiply.
-        for px in bgra.chunks_exact_mut(4) {
+        for px in bgra.as_chunks_mut::<4>().0 {
             let a = px[3] as u32;
             if a > 0 && a < 255 {
                 for c in &mut px[..3] {

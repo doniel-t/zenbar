@@ -3,12 +3,10 @@
 
 use super::icons;
 use gpui::RenderImage;
-use std::collections::HashMap;
 use std::sync::Arc;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{HSTRING, Interface, PCWSTR, w};
+use windows::core::Interface;
 
 #[derive(Clone)]
 pub struct AppEntry {
@@ -55,7 +53,7 @@ pub fn index_apps(with_icons: bool) -> Vec<AppEntry> {
             out.push(AppEntry { name, id, icon });
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out.dedup_by(|a, b| a.name == b.name);
     out
 }
@@ -69,47 +67,6 @@ pub(crate) fn item_icon(item: &IShellItem, size: i32) -> Option<Arc<RenderImage>
         let res = icons::bitmap_bgra(hbm).and_then(|(w, h, px)| icons::render_image(w, h, px, None));
         let _ = windows::Win32::Graphics::Gdi::DeleteObject(hbm.into());
         res
-    }
-}
-
-pub fn launch(id: &str) {
-    let target = HSTRING::from(format!("shell:AppsFolder\\{id}"));
-    unsafe {
-        ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-    }
-}
-
-// --- launch frequency, so the apps you use float to the top -----------------
-
-pub struct Usage {
-    counts: HashMap<String, u32>,
-}
-
-impl Usage {
-    fn path() -> std::path::PathBuf {
-        crate::config::dir().join("usage.txt")
-    }
-
-    pub fn load() -> Self {
-        let counts = std::fs::read_to_string(Self::path())
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|l| {
-                let (n, id) = l.split_once('\t')?;
-                Some((id.to_string(), n.parse().ok()?))
-            })
-            .collect();
-        Self { counts }
-    }
-
-    pub fn get(&self, id: &str) -> u32 {
-        self.counts.get(id).copied().unwrap_or(0)
-    }
-
-    pub fn bump(&mut self, id: &str) {
-        *self.counts.entry(id.to_string()).or_default() += 1;
-        let s: String = self.counts.iter().map(|(id, n)| format!("{n}\t{id}\n")).collect();
-        let _ = std::fs::write(Self::path(), s);
     }
 }
 
@@ -147,4 +104,30 @@ pub fn score(query: &str, name: &str) -> Option<i32> {
         last = i;
     }
     Some(200 - gaps as i32 - n.len() as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::score;
+
+    #[test]
+    fn exact_beats_prefix_beats_initials_beats_substring() {
+        let exact = score("code", "code").unwrap();
+        let prefix = score("vis", "Visual Studio Code").unwrap();
+        let initials = score("vsc", "Visual Studio Code").unwrap();
+        let word = score("studio", "Visual Studio Code").unwrap();
+        let inside = score("udi", "Visual Studio Code").unwrap();
+        let subsequence = score("vsco", "Visual Studio Code").unwrap();
+        assert!(exact > prefix && prefix > initials && initials > word && word > inside && inside > subsequence);
+    }
+
+    #[test]
+    fn no_match_is_none() {
+        assert_eq!(score("xyz", "Visual Studio Code"), None);
+    }
+
+    #[test]
+    fn empty_query_matches_everything() {
+        assert!(score("", "Anything").is_some());
+    }
 }

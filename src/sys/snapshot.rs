@@ -42,7 +42,9 @@ pub fn capture(h: Hwnd) -> Option<Snap> {
         GetWindowRect(hw, &mut wr).ok()?;
         // the visible frame, without the invisible resize borders / shadow
         let mut fr = RECT::default();
-        if DwmGetWindowAttribute(hw, DWMWA_EXTENDED_FRAME_BOUNDS, &mut fr as *mut _ as *mut _, size_of::<RECT>() as u32).is_err() {
+        if DwmGetWindowAttribute(hw, DWMWA_EXTENDED_FRAME_BOUNDS, &mut fr as *mut _ as *mut _, size_of::<RECT>() as u32)
+            .is_err()
+        {
             fr = wr;
         }
         let (w, hgt) = (wr.right - wr.left, wr.bottom - wr.top);
@@ -79,7 +81,7 @@ pub fn capture(h: Hwnd) -> Option<Snap> {
         }
 
         // GDI gives BGRA (what gpui stores) with junk alpha: make it opaque.
-        for px in buf.chunks_exact_mut(4) {
+        for px in buf.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
         let full = image::RgbaImage::from_raw(w as u32, hgt as u32, buf)?;
@@ -125,28 +127,46 @@ fn is_blank(img: &image::RgbaImage) -> bool {
 
 /// Background capture thread: PrintWindow sends messages to the target app,
 /// so it never runs on the worker (a slow app would stall the whole bar).
-pub fn spawn(updates: flume::Sender<super::Update>) -> flume::Sender<Hwnd> {
-    let (tx, rx) = flume::unbounded::<Hwnd>();
+pub fn spawn(updates: flume::Sender<super::Update>) -> flume::Sender<Request> {
+    let (tx, rx) = flume::unbounded::<Request>();
     std::thread::Builder::new()
         .name("caelum-snapshot".into())
         .spawn(move || {
             while let Ok(first) = rx.recv() {
-                // coalesce bursts, one capture per window
+                // coalesce bursts: one capture per window
                 let mut batch = vec![first];
-                for h in rx.try_iter() {
-                    if !batch.contains(&h) {
-                        batch.push(h);
+                for r in rx.try_iter() {
+                    match batch.iter_mut().find(|b| b.hwnd == r.hwnd) {
+                        Some(b) => b.then_minimize |= r.then_minimize,
+                        None => batch.push(r),
                     }
                 }
-                for h in batch {
-                    if let Some(s) = capture(h) {
-                        if updates.send(super::Update::Snapshot(h, s)).is_err() {
-                            return;
-                        }
+                for r in batch {
+                    if let Some(s) = capture(r.hwnd)
+                        && updates.send(super::Update::Snapshot(r.hwnd, s)).is_err()
+                    {
+                        return;
+                    }
+                    if r.then_minimize {
+                        super::windows_list::activate_or_minimize(r.hwnd, true);
                     }
                 }
             }
         })
-        .unwrap();
+        .expect("spawn snapshot thread");
     tx
+}
+
+/// A window to capture, and whether to minimize it afterwards (clicking the
+/// focused app's icon: its last frame is kept for the preview first).
+#[derive(Clone, Copy)]
+pub struct Request {
+    pub hwnd: Hwnd,
+    pub then_minimize: bool,
+}
+
+impl Request {
+    pub fn capture(hwnd: Hwnd) -> Self {
+        Request { hwnd, then_minimize: false }
+    }
 }

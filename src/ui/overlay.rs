@@ -61,17 +61,10 @@ pub struct Overlay {
     /// Retro theme: the popout's current wave image.
     wave_image: super::retro::SharedWaveImage,
     blurred: Option<bool>,
-    pub(crate) dash_tab: usize,
-    pub(crate) wifi_page: usize,
-    /// Entries of the menu being shown (kept while it animates closed).
-    pub(crate) menu_items: Vec<crate::sys::menu::MenuItem>,
-    pub(crate) menu_images: Vec<Option<std::sync::Arc<RenderImage>>>,
-    pub(crate) tab_ind: Spring,
-    pub(crate) gauges: [Spring; 3],
     mixer_rows: usize,
     tray_count: usize,
     lang_count: usize,
-    has_ime: bool,
+    problem_count: usize,
 
     pub(crate) hover: Springs<SharedString>,
     /// Smooth state transitions (selection, toggles) and bouncy pops (check marks).
@@ -81,41 +74,18 @@ pub struct Overlay {
     /// every spawn-in animation. Restarts whenever `anim_key` changes.
     pub(crate) shown_at: std::time::Instant,
     anim_key: Option<(Popout, usize)>,
-    /// Settings kaomoji: random start per open, manual shuffles, last shuffle.
-    pub(crate) kao_seed: usize,
-    pub(crate) kao_shift: usize,
-    pub(crate) kao_changed: Option<std::time::Instant>,
 
-    // launcher
-    pub(crate) query: String,
-    pub(crate) field: Entity<super::text_field::TextField>,
-    /// What the launcher searches (a typed prefix like `>` or `:r` switches it).
-    pub(crate) mode: super::launcher::Mode,
-    /// The launcher's action panel (Tab) is open, with this action selected.
-    pub(crate) actions: Option<usize>,
-    /// Thumbnails already asked for.
-    pub(crate) thumbs_asked: std::collections::HashSet<String>,
-    /// `Shell::thumbs_evicted` when `thumbs_asked` was last tidied.
-    pub(crate) thumbs_evicted_seen: u64,
-    /// The reaction gallery's scroll position (px, smooth).
-    pub(crate) gallery_scroll: Spring,
-    /// Results of the last query (render runs every frame while open).
-    pub(crate) results_cache: std::cell::RefCell<Option<(u64, std::rc::Rc<super::launcher::Results>)>>,
-    pub(crate) selected: usize,
-    pub(crate) sel_y: Spring,
-    pub(crate) scroll: usize,
-    pub(crate) launcher_epoch: u64,
-    pub(crate) usage: crate::sys::apps::Usage,
-    /// Last query sent to the file search (so each is asked once).
-    pub(crate) files_asked: String,
-
-    // power
+    // what each popout keeps while it's open
+    pub(crate) launcher: super::launcher::LauncherState,
+    pub(crate) dashboard: super::dashboard::DashboardState,
+    pub(crate) kaomoji: super::settings::KaomojiState,
+    pub(crate) menu: super::menu::MenuView,
+    /// Power: the action waiting for its confirming second click.
     pub(crate) armed: Option<crate::sys::power::PowerAction>,
-
-    // dashboard
-    pub(crate) month_offset: i32,
-
+    /// Volume: the master slider while it's dragged.
     pub(crate) vol_drag: Spring,
+    /// Network: the page of the Wi-Fi list.
+    pub(crate) wifi_page: usize,
 
     _subs: Vec<Subscription>,
 }
@@ -131,7 +101,9 @@ impl Overlay {
         let field = cx.new(|cx| super::text_field::TextField::new(super::launcher::PLACEHOLDER, cx));
         let subs = vec![
             cx.observe(&shell, |this: &mut Self, _, cx| this.on_shell_changed(cx)),
-            cx.subscribe(&field, |this: &mut Self, _, ev: &super::text_field::FieldEvent, cx| this.on_field_event(ev, cx)),
+            cx.subscribe(&field, |this: &mut Self, _, ev: &super::text_field::FieldEvent, cx| {
+                this.on_field_event(ev, cx)
+            }),
             cx.observe_window_activation(window, |this: &mut Self, window, cx| {
                 if window.is_window_active() {
                     this.was_active = true;
@@ -169,41 +141,22 @@ impl Overlay {
             left_corner: false,
             wave_image: Default::default(),
             blurred: None,
-            dash_tab: 0,
-            wifi_page: 0,
-            menu_items: Vec::new(),
-            menu_images: Vec::new(),
-            tab_ind: Spring::new(0.0, SpringCfg::BOUNCY),
-            gauges: [Spring::new(0.0, SpringCfg::GENTLE); 3],
             mixer_rows: 0,
             tray_count: 0,
             lang_count: 0,
-            has_ime: false,
+            problem_count: 0,
             hover: Springs::new(SpringCfg::QUICK),
             springs: Springs::new(SpringCfg::SMOOTH),
             pops: Springs::new(SpringCfg { stiffness: 420.0, damping: 36.0 }),
             shown_at: std::time::Instant::now(),
             anim_key: None,
-            kao_seed: 0,
-            kao_shift: 0,
-            kao_changed: None,
-            query: String::new(),
-            field,
-            mode: super::launcher::Mode::Search,
-            actions: None,
-            thumbs_asked: Default::default(),
-            thumbs_evicted_seen: 0,
-            gallery_scroll: Spring::new(0.0, super::launcher_view::SCROLL_CFG),
-            results_cache: Default::default(),
-            selected: 0,
-            sel_y: Spring::new(0.0, super::launcher_view::SEL_CFG),
-            scroll: 0,
-            launcher_epoch: 0,
-            usage: crate::sys::apps::Usage::load(),
-            files_asked: String::new(),
+            launcher: super::launcher::LauncherState::new(field),
+            dashboard: Default::default(),
+            kaomoji: Default::default(),
+            menu: Default::default(),
             armed: None,
-            month_offset: 0,
             vol_drag: Spring::new(0.0, SpringCfg::SMOOTH),
+            wifi_page: 0,
             _subs: subs,
         }
     }
@@ -218,7 +171,7 @@ impl Overlay {
         let hwnd = self.my_hwnd(s);
         let epoch = s.launcher_epoch;
         if let Some(t) = s.dash_tab_request {
-            self.dash_tab = t;
+            self.dashboard.tab = t;
         }
         let mut reset_launcher = false;
         match requested {
@@ -233,15 +186,15 @@ impl Overlay {
                         self.content.snap(1.0);
                     }
                     self.shown = Some(p);
-                    self.kao_seed = std::time::SystemTime::now()
+                    self.kaomoji.seed = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.subsec_nanos() as usize / 1000)
                         .unwrap_or(0);
-                    self.kao_changed = None;
+                    self.kaomoji.changed_at = None;
                     self.armed = None;
                 }
-                if p == Popout::Launcher && epoch != self.launcher_epoch {
-                    self.launcher_epoch = epoch;
+                if p == Popout::Launcher && epoch != self.launcher.epoch {
+                    self.launcher.epoch = epoch;
                     reset_launcher = true;
                 }
                 self.open.cfg = OPEN_CFG;
@@ -251,15 +204,15 @@ impl Overlay {
                 // Blur only behind real popouts — previews keep the screen crisp.
                 let want_blur = want_activate && s.cfg.blur;
                 let full_backdrop = want_blur && s.is_translucent(self.monitor);
-                if self.full_backdrop != full_backdrop {
-                    if let Some(m) = s.monitors.get(self.monitor) {
-                        let mut rect = m.info.rect;
-                        if !full_backdrop {
-                            rect.bottom = rect.top + self.popout_height_px;
-                        }
-                        s.send(Cmd::SetClientBounds(hwnd, rect));
-                        self.full_backdrop = full_backdrop;
+                if self.full_backdrop != full_backdrop
+                    && let Some(m) = s.monitors.get(self.monitor)
+                {
+                    let mut rect = m.info.rect;
+                    if !full_backdrop {
+                        rect.bottom = rect.top + self.popout_height_px;
                     }
+                    s.send(Cmd::SetClientBounds(hwnd, rect));
+                    self.full_backdrop = full_backdrop;
                 }
                 if self.blurred != Some(want_blur) {
                     self.blurred = Some(want_blur);
@@ -295,13 +248,23 @@ impl Overlay {
 
     fn step(&mut self, dt: f32) -> bool {
         let mut m = false;
-        for s in [&mut self.open, &mut self.x, &mut self.w, &mut self.h, &mut self.content, &mut self.sel_y, &mut self.vol_drag, &mut self.tab_ind, &mut self.gallery_scroll] {
+        for s in [
+            &mut self.open,
+            &mut self.x,
+            &mut self.w,
+            &mut self.h,
+            &mut self.content,
+            &mut self.launcher.sel_y,
+            &mut self.vol_drag,
+            &mut self.dashboard.tab_indicator,
+            &mut self.launcher.gallery_scroll,
+        ] {
             m |= s.step(dt);
         }
         m |= self.hover.step(dt);
         m |= self.springs.step(dt);
         m |= self.pops.step(dt);
-        for g in &mut self.gauges {
+        for g in &mut self.dashboard.gauges {
             m |= g.step(dt);
         }
         m
@@ -313,7 +276,11 @@ impl Overlay {
         ((self.shown_at.elapsed().as_secs_f32() * super::ANIM_SPEED - delay) / dur).clamp(0.0, 1.0)
     }
 
-    pub(crate) fn hoverable(&self, id: impl Into<SharedString>, cx: &mut Context<Self>) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    pub(crate) fn hoverable(
+        &self,
+        id: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
         let key: SharedString = id.into();
         cx.listener(move |this, hovered: &bool, _w, cx| {
             this.hover.set(key.clone(), if *hovered { 1.0 } else { 0.0 });
@@ -369,14 +336,15 @@ impl Overlay {
                 if cards.is_empty() {
                     return (240.0, 110.0);
                 }
-                let w: f32 = cards.iter().map(|(_, tw, _)| tw + PV_PAD * 2.0).sum::<f32>() + PV_GAP * (cards.len() as f32 - 1.0);
+                let w: f32 =
+                    cards.iter().map(|(_, tw, _)| tw + PV_PAD * 2.0).sum::<f32>() + PV_GAP * (cards.len() as f32 - 1.0);
                 (w, th + PV_HEAD + PV_PAD)
             }
-            Popout::Dashboard => super::dashboard::tab_size(self.dash_tab),
+            Popout::Dashboard => super::dashboard::tab_size(self.dashboard.tab),
             Popout::Launcher => super::launcher_view::size(),
             Popout::Media => (800.0, 290.0),
-            Popout::Menu => super::menu::menu_size(self.menu_items.as_slice()),
-            Popout::Settings => super::settings::settings_size(self.tray_count, self.lang_count, self.has_ime),
+            Popout::Menu => super::menu::menu_size(self.menu.items.as_slice()),
+            Popout::Settings => super::settings::settings_size(self.tray_count, self.lang_count, self.problem_count),
             Popout::Volume => {
                 // master volume + one row per app in the mixer
                 use super::popouts::{MASTER_H, MIXER_MAX, MIXER_ROW_H};
@@ -384,7 +352,9 @@ impl Overlay {
                 let apps = if n > 0 { 25.0 + 22.0 + n as f32 * MIXER_ROW_H } else { 0.0 };
                 (400.0, 36.0 + MASTER_H + apps)
             }
-            _ => p.size(),
+            Popout::Power => (320.0, 470.0),
+            Popout::Network => (340.0, 560.0),
+            Popout::Performance => (760.0, 290.0),
         }
     }
 
@@ -399,10 +369,8 @@ impl Overlay {
         self.snaps.clear();
         for h in group {
             let minimized = s.windows.iter().find(|w| w.hwnd == h).is_none_or(|w| w.minimized);
-            if minimized {
-                if let Some(snap) = s.snapshots.get(&h) {
-                    self.snaps.insert(h, snap.clone());
-                }
+            if minimized && let Some(snap) = s.snapshots.get(&h) {
+                self.snaps.insert(h, snap.clone());
             }
             let existing = old.iter().position(|(x, _)| *x == h).map(|i| old.remove(i));
             let thumb = match existing {
@@ -432,12 +400,12 @@ impl Render for Overlay {
         self.mixer_rows = self.shell.read(cx).mixer.len();
         self.tray_count = self.shell.read(cx).tray.iter().filter(|i| !i.hidden).count();
         self.lang_count = self.shell.read(cx).keyboard.langs.len();
-        self.has_ime = self.shell.read(cx).keyboard.langs.iter().any(|l| l.ime);
-        if let Some(m) = &self.shell.read(cx).menu {
-            if self.menu_items != m.items {
-                self.menu_items = m.items.clone();
-                self.menu_images = m.images.clone();
-            }
+        self.problem_count = self.shell.read(cx).problems.len();
+        if let Some(m) = &self.shell.read(cx).menu
+            && self.menu.items != m.items
+        {
+            self.menu.items = m.items.clone();
+            self.menu.images = m.images.clone();
         }
 
         if let Some(p) = self.shown {
@@ -464,7 +432,11 @@ impl Render for Overlay {
 
         if self.open.target > 0.5 && self.activated {
             // the launcher's text field takes the keyboard, everything else the overlay
-            let want = if self.shown == Some(Popout::Launcher) { self.field.read(cx).focus.clone() } else { self.focus.clone() };
+            let want = if self.shown == Some(Popout::Launcher) {
+                self.launcher.field.read(cx).focus.clone()
+            } else {
+                self.focus.clone()
+            };
             if !want.is_focused(window) {
                 window.focus(&want);
             }
@@ -523,13 +495,13 @@ impl Render for Overlay {
         }
 
         // Restart the spawn-in animations whenever a popout / tab appears.
-        let anim_key = self.shown.map(|p| (p, if p == Popout::Dashboard { self.dash_tab } else { 0 }));
+        let anim_key = self.shown.map(|p| (p, if p == Popout::Dashboard { self.dashboard.tab } else { 0 }));
         if anim_key != self.anim_key {
             self.anim_key = anim_key;
             self.shown_at = std::time::Instant::now();
             // gauges sweep up from empty
             if matches!(anim_key, Some((Popout::Performance, _)) | Some((Popout::Dashboard, 0 | 2))) {
-                for g in &mut self.gauges {
+                for g in &mut self.dashboard.gauges {
                     g.snap(0.0);
                 }
             }
@@ -544,7 +516,9 @@ impl Render for Overlay {
             Some(Popout::Network) => self.network_panel(cx).into_any_element(),
             Some(Popout::Settings) => self.settings(self.monitor, cx).into_any_element(),
             Some(Popout::Menu) => self.menu_view(cx).into_any_element(),
-            Some(Popout::Performance) => div().size_full().p(px(12.)).child(self.performance_tab(cx)).into_any_element(),
+            Some(Popout::Performance) => {
+                div().size_full().p(px(12.)).child(self.performance_tab(cx)).into_any_element()
+            }
             Some(Popout::Preview(_)) => {
                 let (cards, _) = self.preview_layout();
                 let (tw_total, _) = self.target_size(Popout::Preview(0));
@@ -606,14 +580,26 @@ impl Render for Overlay {
                             b.move_to(point(px(left - fillet), px(vh)));
                             b.line_to(point(px(left), px(vh)));
                             b.line_to(point(px(left), px(vh - fillet)));
-                            b.arc_to(point(px(fillet), px(fillet)), px(0.), false, true, point(px(left - fillet), px(vh)));
+                            b.arc_to(
+                                point(px(fillet), px(fillet)),
+                                px(0.),
+                                false,
+                                true,
+                                point(px(left - fillet), px(vh)),
+                            );
                             b.close();
                         };
                         let bottom_right = |b: &mut PathBuilder| {
                             b.move_to(point(px(right + fillet), px(vh)));
                             b.line_to(point(px(right), px(vh)));
                             b.line_to(point(px(right), px(vh - fillet)));
-                            b.arc_to(point(px(fillet), px(fillet)), px(0.), false, false, point(px(right + fillet), px(vh)));
+                            b.arc_to(
+                                point(px(fillet), px(fillet)),
+                                px(0.),
+                                false,
+                                false,
+                                point(px(right + fillet), px(vh)),
+                            );
                             b.close();
                         };
                         let f = edge_fillet;
@@ -688,4 +674,3 @@ impl Render for Overlay {
             )
     }
 }
-

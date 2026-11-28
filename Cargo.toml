@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "caelum"
 version = "0.1.0"
 edition = "2024"
@@ -12,9 +12,9 @@ default-members = [".", "hook"]
 
 [dependencies]
 gpui = "0.2.2"
-anyhow = "1"
 chrono = "0.4"
 flume = "0.11"
+log = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
 resvg = "0.45"
 raw-window-handle = "0.6"
@@ -22,6 +22,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 smallvec = "1"
 toml = "0.8"
+toml_edit = "0.22"
 
 [dependencies.windows]
 version = "0.61"

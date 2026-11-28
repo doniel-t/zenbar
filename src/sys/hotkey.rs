@@ -27,6 +27,8 @@ const VK_MASK: u16 = 0xE8;
 /// Longer than the slowest key-repeat delay Windows offers (1 s).
 const REPEAT_GAP_MS: u32 = 1100;
 
+/// Parses a hotkey like `"win+space"` or `"ctrl+shift+k"` into modifiers and
+/// a virtual key. Exactly one key is allowed, plus any modifiers.
 pub fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
     let mut mods = MOD_NOREPEAT;
     let mut vk = None;
@@ -36,15 +38,49 @@ pub fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
             "ctrl" | "control" => mods |= MOD_CONTROL,
             "shift" => mods |= MOD_SHIFT,
             "win" | "super" => mods |= MOD_WIN,
-            "space" => vk = Some(VK_SPACE.0 as u32),
-            "enter" => vk = Some(VK_RETURN.0 as u32),
-            "tab" => vk = Some(VK_TAB.0 as u32),
-            k if k.len() == 1 => vk = Some(k.to_ascii_uppercase().chars().next()? as u32),
-            k if k.starts_with('f') => vk = Some(VK_F1.0 as u32 + k[1..].parse::<u32>().ok()? - 1),
-            _ => return None,
+            key => {
+                if vk.is_some() {
+                    return None; // two keys
+                }
+                vk = Some(key_code(key)?);
+            }
         }
     }
     Some((mods, vk?))
+}
+
+/// The virtual key for a key name: a letter or digit, `f1`–`f24`, or a named key.
+fn key_code(name: &str) -> Option<u32> {
+    let named = match name {
+        "space" => VK_SPACE,
+        "enter" | "return" => VK_RETURN,
+        "tab" => VK_TAB,
+        "esc" | "escape" => VK_ESCAPE,
+        "backspace" => VK_BACK,
+        "insert" => VK_INSERT,
+        "delete" | "del" => VK_DELETE,
+        "home" => VK_HOME,
+        "end" => VK_END,
+        "pageup" => VK_PRIOR,
+        "pagedown" => VK_NEXT,
+        "up" => VK_UP,
+        "down" => VK_DOWN,
+        "left" => VK_LEFT,
+        "right" => VK_RIGHT,
+        _ => VIRTUAL_KEY(0),
+    };
+    if named.0 != 0 {
+        return Some(named.0 as u32);
+    }
+    let mut chars = name.chars();
+    if let (Some(c), None) = (chars.next(), chars.next())
+        && c.is_ascii_alphanumeric()
+    {
+        // letters and digits are their own (upper-case) virtual-key codes
+        return Some(c.to_ascii_uppercase() as u32);
+    }
+    let n: u32 = name.strip_prefix('f')?.parse().ok()?;
+    (1..=24).contains(&n).then(|| VK_F1.0 as u32 + n - 1)
 }
 
 /// Set up the launcher hotkey. Call on a thread with a message loop: a
@@ -52,14 +88,14 @@ pub fn parse(spec: &str) -> Option<(HOT_KEY_MODIFIERS, u32)> {
 /// reported straight to `fire`.
 pub fn install(spec: &str, fire: fn()) {
     let Some((mods, vk)) = parse(spec) else {
-        eprintln!("caelum: invalid hotkey '{spec}'");
+        log::error!("invalid hotkey '{spec}'");
         return;
     };
     if mods.0 & MOD_WIN.0 == 0 {
         if unsafe { RegisterHotKey(None, 1, mods, vk) }.is_ok() {
             return;
         }
-        eprintln!("caelum: hotkey '{spec}' is taken, intercepting it instead");
+        log::info!("hotkey '{spec}' is taken, intercepting it instead");
     }
     spawn_hook(mods, vk, fire);
 }
@@ -75,7 +111,7 @@ fn spawn_hook(mods: HOT_KEY_MODIFIERS, vk: u32, fire: fn()) {
         .spawn(|| unsafe {
             let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
             if SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard), Some(hinst.into()), 0).is_err() {
-                eprintln!("caelum: could not install the hotkey hook");
+                log::error!("could not install the hotkey hook");
                 return;
             }
             let mut msg = MSG::default();
@@ -123,7 +159,10 @@ fn mask_modifier_release() {
     }
 }
 
+/// The low-level keyboard hook. Must answer fast: Windows drops a slow hook.
 unsafe extern "system" fn ll_keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: Windows calls this as a WH_KEYBOARD_LL hook; for HC_ACTION, `lp`
+    // points to a KBDLLHOOKSTRUCT that is valid for the duration of the call.
     unsafe {
         if code == HC_ACTION as i32 {
             let k = &*(lp.0 as *const KBDLLHOOKSTRUCT);
@@ -155,5 +194,30 @@ unsafe extern "system" fn ll_keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRES
             }
         }
         CallNextHookEx(None, code, wp, lp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, VK_ESCAPE, VK_F4, VK_F24, VK_SPACE,
+    };
+
+    #[test]
+    fn parses_common_hotkeys() {
+        assert_eq!(parse("win+space"), Some((MOD_NOREPEAT | MOD_WIN, VK_SPACE.0 as u32)));
+        assert_eq!(parse(" Ctrl + Shift + K "), Some((MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT, 'K' as u32)));
+        assert_eq!(parse("alt+f4"), Some((MOD_NOREPEAT | MOD_ALT, VK_F4.0 as u32)));
+        assert_eq!(parse("ctrl+f24"), Some((MOD_NOREPEAT | MOD_CONTROL, VK_F24.0 as u32)));
+        assert_eq!(parse("ctrl+1"), Some((MOD_NOREPEAT | MOD_CONTROL, '1' as u32)));
+        assert_eq!(parse("win+esc"), Some((MOD_NOREPEAT | MOD_WIN, VK_ESCAPE.0 as u32)));
+    }
+
+    #[test]
+    fn rejects_nonsense() {
+        for spec in ["", "ctrl", "ctrl+f0", "ctrl+f25", "ctrl+,", "ctrl+a+b", "hyper+space", "ctrl+fx"] {
+            assert_eq!(parse(spec), None, "{spec:?}");
+        }
     }
 }

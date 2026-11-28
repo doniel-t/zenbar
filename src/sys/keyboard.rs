@@ -10,7 +10,9 @@
 
 use super::shell::Hwnd;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Globalization::{GetLocaleInfoEx, LCIDToLocaleName, LOCALE_SABBREVLANGNAME, LOCALE_SLOCALIZEDDISPLAYNAME};
+use windows::Win32::Globalization::{
+    GetLocaleInfoEx, LCIDToLocaleName, LOCALE_SABBREVLANGNAME, LOCALE_SLOCALIZEDDISPLAYNAME,
+};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
@@ -135,11 +137,7 @@ const LAYOUTS: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts
 /// "Layout Id" of a layout variant in the registry.
 fn layout_text(hkl: isize) -> Option<String> {
     let device = ((hkl as usize) >> 16) as u32 & 0xffff;
-    let klid = if device & 0xf000 == 0xf000 {
-        find_layout_id(device & 0x0fff)?
-    } else {
-        format!("{device:08X}")
-    };
+    let klid = if device & 0xf000 == 0xf000 { find_layout_id(device & 0x0fff)? } else { format!("{device:08X}") };
     reg_string(&format!("SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\{klid}"), "Layout Text")
 }
 

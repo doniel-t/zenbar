@@ -71,6 +71,19 @@ pub(super) struct Badges {
     count: Option<u32>,
 }
 
+/// One dock icon as the current windows / pins want it (before springs are attached).
+struct Wanted {
+    id: String,
+    order_key: String,
+    group: Group,
+    windows: Vec<WinInfo>,
+    icon: Option<Arc<RenderImage>>,
+    icon_color: Option<Arc<RenderImage>>,
+    name: String,
+    lnk: Option<String>,
+    badges: Badges,
+}
+
 /// What travels with the cursor while dragging an icon.
 #[derive(Clone)]
 pub(super) struct DragApp {
@@ -111,19 +124,26 @@ impl Bar {
             }
             b
         };
-        let mut desired: Vec<(String, String, Group, Vec<WinInfo>, (Option<Arc<RenderImage>>, Option<Arc<RenderImage>>), String, Option<String>, Badges)> =
-            Vec::new();
+        let mut desired: Vec<Wanted> = Vec::new();
         let mut claimed: Vec<Hwnd> = Vec::new();
         for p in &pinned {
             let wins: Vec<WinInfo> = windows.iter().filter(|w| p.matches(&w.exe)).cloned().collect();
             claimed.extend(wins.iter().map(|w| w.hwnd));
-            let icon = (
-                p.icon.clone().or_else(|| wins.first().and_then(|w| w.icon.clone())),
-                p.icon_color.clone().or_else(|| wins.first().and_then(|w| w.icon_color.clone())),
-            );
+            let icon = p.icon.clone().or_else(|| wins.first().and_then(|w| w.icon.clone()));
+            let icon_color = p.icon_color.clone().or_else(|| wins.first().and_then(|w| w.icon_color.clone()));
             // a pinned app shows its badge on every screen, also where it has no window
-            let badge = badges(&mut shell.windows.iter().filter(|w| p.matches(&w.exe)));
-            desired.push((p.key(), p.key(), Group::Pinned, wins, icon, p.name.clone(), Some(p.lnk.clone()), badge));
+            let badges = badges(&mut shell.windows.iter().filter(|w| p.matches(&w.exe)));
+            desired.push(Wanted {
+                id: p.key(),
+                order_key: p.key(),
+                group: Group::Pinned,
+                windows: wins,
+                icon,
+                icon_color,
+                name: p.name.clone(),
+                lnk: Some(p.lnk.clone()),
+                badges,
+            });
         }
         let mut open: Vec<&WinInfo> = windows.iter().filter(|w| !claimed.contains(&w.hwnd)).collect();
         open.sort_by(|a, b| {
@@ -131,22 +151,23 @@ impl Bar {
             rank(&ka).cmp(&rank(&kb)).then_with(|| ka.cmp(&kb)).then(a.hwnd.cmp(&b.hwnd))
         });
         for w in open {
-            let badge = badges(&mut std::iter::once(w));
-            desired.push((
-                format!("w:{}", w.hwnd),
-                format!("o:{}", w.exe.to_lowercase()),
-                Group::Open,
-                vec![w.clone()],
-                (w.icon.clone(), w.icon_color.clone()),
-                w.app_name.clone(),
-                None,
-                badge,
-            ));
+            desired.push(Wanted {
+                id: format!("w:{}", w.hwnd),
+                order_key: format!("o:{}", w.exe.to_lowercase()),
+                group: Group::Open,
+                windows: vec![w.clone()],
+                icon: w.icon.clone(),
+                icon_color: w.icon_color.clone(),
+                name: w.app_name.clone(),
+                lnk: None,
+                badges: badges(&mut std::iter::once(w)),
+            });
         }
 
         let mut old = std::mem::take(&mut self.dock);
         let mut next: Vec<DockItem> = Vec::with_capacity(desired.len());
-        for (id, order_key, group, wins, icon, name, lnk, badge) in desired {
+        for want in desired {
+            let Wanted { id, order_key, group, windows: wins, icon, icon_color, name, lnk, badges: badge } = want;
             let mut item = match old.iter().position(|i| i.id == id) {
                 Some(p) => old.remove(p),
                 None => {
@@ -185,7 +206,8 @@ impl Bar {
             item.dying = false;
             item.order_key = order_key;
             item.windows = wins;
-            (item.icon, item.icon_color) = icon;
+            item.icon = icon;
+            item.icon_color = icon_color;
             item.name = name;
             item.lnk = lnk;
             next.push(item);
@@ -286,7 +308,9 @@ impl Bar {
         };
         let (pinned_keys, open_keys) = (keys_of(Group::Pinned), keys_of(Group::Open));
         // the separator fades and narrows with the last icon on either side
-        let presence = |group: Group| self.dock.iter().filter(|i| i.group == group).map(|i| i.appear.value.clamp(0.0, 1.0)).fold(0.0, f32::max);
+        let presence = |group: Group| {
+            self.dock.iter().filter(|i| i.group == group).map(|i| i.appear.value.clamp(0.0, 1.0)).fold(0.0, f32::max)
+        };
         let sep = presence(Group::Pinned).min(presence(Group::Open));
 
         let mut children: Vec<AnyElement> = Vec::new();
@@ -329,7 +353,15 @@ impl Bar {
             .children(children)
     }
 
-    fn dock_icon(&self, it: &DockItem, keys: &[String], pulse: f32, grayscale: bool, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn dock_icon(
+        &self,
+        it: &DockItem,
+        keys: &[String],
+        pulse: f32,
+        grayscale: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let a = it.appear.value.max(0.0);
         let act = it.active.value.clamp(0.0, 1.0);
         let att = it.attention.value.clamp(0.0, 1.3);
@@ -406,18 +438,13 @@ impl Bar {
             .child(probe(&self.anchors, id.clone()))
             .child(
                 // active / hover / attention background
-                div()
-                    .absolute()
-                    .top(px(2.))
-                    .bottom(px(2.))
-                    .left(px(2.))
-                    .right(px(2.))
-                    .rounded(px(9.))
-                    .bg(if att > 0.01 && it.overlay.is_none() {
+                div().absolute().top(px(2.)).bottom(px(2.)).left(px(2.)).right(px(2.)).rounded(px(9.)).bg(
+                    if att > 0.01 && it.overlay.is_none() {
                         theme::ca(theme::TERTIARY_CONT(), att.min(1.0) * (0.45 + 0.55 * pulse))
                     } else {
                         theme::ca(theme::CONTAINER_HIGHEST(), (act * 0.95 + hv * 0.35).clamp(0.0, 1.0))
-                    }),
+                    },
+                ),
             )
             .child({
                 let icon_box = div()
@@ -442,14 +469,11 @@ impl Bar {
                 d.children((0..dots).map(move |i| {
                     let w = if i == 0 { w_active } else { 3.0 };
                     let x = start + if i == 0 { 0.0 } else { w_active + 3.0 + (i as f32 - 1.0) * 6.0 };
-                    div()
-                        .absolute()
-                        .bottom(px(0.))
-                        .left(px(x))
-                        .w(px(w))
-                        .h(px(3.))
-                        .rounded(px(2.))
-                        .bg(mix(theme::DIM(), theme::PRIMARY(), if i == 0 { act } else { 0.0 }))
+                    div().absolute().bottom(px(0.)).left(px(x)).w(px(w)).h(px(3.)).rounded(px(2.)).bg(mix(
+                        theme::DIM(),
+                        theme::PRIMARY(),
+                        if i == 0 { act } else { 0.0 },
+                    ))
                 }))
             })
             .when_some(overlay.filter(|_| att > 0.01), |d, ov| {
@@ -501,12 +525,12 @@ impl Bar {
             .on_hover({
                 let hwnds_hover = hwnds.clone();
                 cx.listener(move |this, hovered: &bool, _w, cx| {
-                if let Some(h) = first {
-                    let x = this.anchor_x(&id, 0.0);
-                    let group = hwnds_hover.clone();
-                    let _ = h;
-                    this.shell.update(cx, |s, cx| s.icon_hover(group, monitor, x, *hovered, cx));
-                }
+                    if let Some(h) = first {
+                        let x = this.anchor_x(&id, 0.0);
+                        let group = hwnds_hover.clone();
+                        let _ = h;
+                        this.shell.update(cx, |s, cx| s.icon_hover(group, monitor, x, *hovered, cx));
+                    }
                 })
             })
             .on_click({
@@ -572,13 +596,19 @@ impl Bar {
                         if let Some(p) = lnk.as_ref().and_then(|l| s.pinned.iter().find(|p| p.lnk == *l)) {
                             stems.extend(p.stems.iter().cloned());
                         }
-                        if let Some(e) = &exe {
-                            if let Some(st) = std::path::Path::new(e).file_stem() {
-                                stems.push(st.to_string_lossy().to_lowercase());
-                            }
+                        if let Some(e) = &exe
+                            && let Some(st) = std::path::Path::new(e).file_stem()
+                        {
+                            stems.push(st.to_string_lossy().to_lowercase());
                         }
                         s.dismiss_preview(cx);
-                        s.send(Cmd::AppMenu { windows: hwnds.clone(), lnk: lnk.clone(), exe: exe.clone(), name: name.clone(), stems });
+                        s.send(Cmd::AppMenu {
+                            windows: hwnds.clone(),
+                            lnk: lnk.clone(),
+                            exe: exe.clone(),
+                            name: name.clone(),
+                            stems,
+                        });
                     });
                 })
             })

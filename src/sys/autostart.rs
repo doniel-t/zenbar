@@ -20,9 +20,17 @@ fn run_value() -> Option<String> {
         let mut len: u32 = 0;
         RegGetValueW(HKEY_CURRENT_USER, RUN, NAME, RRF_RT_REG_SZ, None, None, Some(&mut len)).ok().ok()?;
         let mut buf = vec![0u16; (len as usize).div_ceil(2)];
-        RegGetValueW(HKEY_CURRENT_USER, RUN, NAME, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
-            .ok()
-            .ok()?;
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN,
+            NAME,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+        .ok()
+        .ok()?;
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Some(String::from_utf16_lossy(&buf[..end]))
     }
@@ -33,8 +41,16 @@ fn disabled_in_task_manager() -> bool {
     unsafe {
         let mut buf = [0u8; 12];
         let mut len = buf.len() as u32;
-        let ok = RegGetValueW(HKEY_CURRENT_USER, APPROVED, NAME, RRF_RT_REG_BINARY, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len))
-            .is_ok();
+        let ok = RegGetValueW(
+            HKEY_CURRENT_USER,
+            APPROVED,
+            NAME,
+            RRF_RT_REG_BINARY,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+        .is_ok();
         ok && len > 0 && buf[0] & 1 == 1
     }
 }
@@ -68,7 +84,7 @@ pub fn set(enabled: bool) {
             (wide.len() * 2) as u32,
         );
         if r.is_err() {
-            eprintln!("caelum: could not register autostart ({r:?})");
+            log::warn!("could not register autostart ({r:?})");
         }
     }
 }
@@ -76,16 +92,15 @@ pub fn set(enabled: bool) {
 /// Called at launch of a release build. The first run switches autostart on;
 /// after that the user's choice (Settings) stands, and an existing entry is
 /// pointed at this executable in case it moved.
-pub fn sync_on_launch() {
-    let marker = crate::config::dir().join("autostart-initialized");
-    if !marker.exists() {
+pub fn sync_on_launch(first_run: bool) {
+    if first_run {
         set(true);
-        let _ = std::fs::write(&marker, "");
         return;
     }
-    if let Some(current) = run_value() {
-        if Some(current) != command() && !disabled_in_task_manager() {
-            set(true);
-        }
+    if let Some(current) = run_value()
+        && Some(current) != command()
+        && !disabled_in_task_manager()
+    {
+        set(true);
     }
 }

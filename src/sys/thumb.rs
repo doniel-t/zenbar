@@ -9,7 +9,6 @@ use windows::Win32::Graphics::Dwm::*;
 
 pub struct Thumb {
     pub id: isize,
-    pub src: Hwnd,
     pub size: (f32, f32),
 }
 
@@ -22,7 +21,7 @@ impl Thumb {
                 let _ = DwmUnregisterThumbnail(id);
                 return None;
             }
-            Some(Thumb { id, src, size: (sz.cx as f32, sz.cy as f32) })
+            Some(Thumb { id, size: (sz.cx as f32, sz.cy as f32) })
         }
     }
 
@@ -45,7 +44,11 @@ impl Thumb {
             bottom: self.size.1 as i32,
         };
         let props = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_OPACITY | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
+            dwFlags: DWM_TNP_RECTDESTINATION
+                | DWM_TNP_RECTSOURCE
+                | DWM_TNP_OPACITY
+                | DWM_TNP_VISIBLE
+                | DWM_TNP_SOURCECLIENTAREAONLY,
             rcDestination: rc_dest,
             rcSource: rc_src,
             opacity: (opacity.clamp(0.0, 1.0) * 255.0) as u8,

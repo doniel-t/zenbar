@@ -22,8 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::Shell::{
-    ABM_GETTASKBARPOS, ABM_QUERYPOS, ABM_SETPOS, SHAllocShared, SHFreeShared, SHLockShared,
-    SHUnlockShared,
+    ABM_GETTASKBARPOS, ABM_QUERYPOS, ABM_SETPOS, SHAllocShared, SHFreeShared, SHLockShared, SHUnlockShared,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{GUID, PCWSTR, w};
@@ -82,6 +81,11 @@ struct IconIdent {
     guid: GUID,
 }
 
+// Windows sends these with fixed, 32-bit layouts; a field edit must not change them.
+const _: () = assert!(size_of::<Nid32>() == 956);
+const _: () = assert!(size_of::<TrayData>() == 964);
+const _: () = assert!(size_of::<IconIdent>() == 40);
+
 /// One app's tray icon.
 #[derive(Clone)]
 pub struct TrayIcon {
@@ -108,10 +112,6 @@ static LAST_CLICK: Mutex<(i32, i32)> = Mutex::new((0, 0));
 
 const TIMER_ID: usize = 1;
 
-fn debug() -> bool {
-    std::env::var_os("CAELUM_DEBUG").is_some()
-}
-
 fn changed() {
     if let Some(tx) = SINK.get() {
         let _ = tx.send(OsEvent::TrayChanged);
@@ -133,7 +133,7 @@ pub fn shutting_down() -> bool {
 
 /// Current icons, in the order apps added them.
 pub fn snapshot() -> Vec<TrayIcon> {
-    ICONS.lock().unwrap().clone()
+    super::lock(&ICONS).clone()
 }
 
 fn wstr(s: &[u16]) -> String {
@@ -158,7 +158,11 @@ fn apply(i: &mut TrayIcon, nid: &Nid32) {
     }
     if nid.flags & NIF_ICON != 0 {
         // the HICON belongs to the app: copy it into an image right away
-        i.icon = if nid.hicon == 0 { None } else { unsafe { super::icons::hicon_to_image(HICON(nid.hicon as usize as *mut _), false) } };
+        i.icon = if nid.hicon == 0 {
+            None
+        } else {
+            unsafe { super::icons::hicon_to_image(HICON(nid.hicon as usize as *mut _), false) }
+        };
     }
     if nid.flags & NIF_TIP != 0 {
         i.tip = wstr(&nid.tip);
@@ -174,7 +178,7 @@ fn apply(i: &mut TrayIcon, nid: &Nid32) {
 }
 
 fn notify_icon(message: u32, nid: &Nid32) -> bool {
-    let mut icons = ICONS.lock().unwrap();
+    let mut icons = super::lock(&ICONS);
     let pos = icons.iter().position(|i| matches(i, nid));
     let ok = match (message, pos) {
         (NIM_ADD | NIM_MODIFY, Some(p)) => {
@@ -215,9 +219,14 @@ fn notify_icon(message: u32, nid: &Nid32) -> bool {
         _ => false,
     };
     drop(icons);
-    if debug() {
-        eprintln!("tray: NIM {message} hwnd={:#x} uid={} flags={:#x} ok={ok} tip={:?}", nid.hwnd, nid.uid, nid.flags, wstr(&nid.tip));
-    }
+    log::debug!(
+        "tray: NIM {message} hwnd={:#x} uid={} flags={:#x} ok={ok} tip={:?}",
+        nid.hwnd,
+        nid.uid,
+        nid.flags,
+        wstr(&nid.tip)
+    );
+
     if ok && message != NIM_SETVERSION {
         changed();
     }
@@ -225,6 +234,10 @@ fn notify_icon(message: u32, nid: &Nid32) -> bool {
 }
 
 /// Copies a WM_COPYDATA payload into `T` (shorter payloads are zero-filled).
+///
+/// # Safety
+/// `cds.lpData` must point to `cds.cbData` readable bytes, and `T` must be
+/// plain data for which any bit pattern (and all zeroes) is valid.
 unsafe fn read<T: Copy>(cds: &COPYDATASTRUCT) -> Option<T> {
     if cds.lpData.is_null() || cds.cbData == 0 {
         return None;
@@ -257,6 +270,8 @@ struct AppbarMessage {
     shared_pid: u32,
     reserved_tail: u32,
 }
+
+const _: () = assert!(size_of::<AppbarMessage>() == 64);
 
 const APPBAR_DATA_SIZE: u32 = std::mem::offset_of!(AppbarMessage, message) as u32;
 
@@ -320,7 +335,11 @@ unsafe fn forward_appbar_position(explorer: HWND, sender: WPARAM, mut packet: Ap
     }
 }
 
+/// Window procedure of our `Shell_TrayWnd`: apps' tray messages arrive here.
 unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: for WM_COPYDATA, `lp` points to a COPYDATASTRUCT Windows keeps
+    // valid (with its data copied into our process) until we return; `read`
+    // copies at most `cbData` bytes out of it.
     unsafe {
         match msg {
             WM_COPYDATA if lp.0 != 0 => {
@@ -340,7 +359,7 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     3 => {
                         // Shell_NotifyIconGetRect: report a small box around where it was clicked
                         let Some(id) = read::<IconIdent>(cds) else { return LRESULT(0) };
-                        let (x, y) = *LAST_CLICK.lock().unwrap();
+                        let (x, y) = *super::lock(&LAST_CLICK);
                         match id.message {
                             1 => LRESULT(makelong(x - 12, y - 12)),
                             2 => LRESULT(makelong(x + 12, y + 12)),
@@ -358,7 +377,7 @@ unsafe extern "system" fn tray_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 // stay first in line for Shell_NotifyIcon, and drop icons of dead apps
                 let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 let removed = {
-                    let mut icons = ICONS.lock().unwrap();
+                    let mut icons = super::lock(&ICONS);
                     let before = icons.len();
                     icons.retain(|i| IsWindow(Some(HWND(i.hwnd as *mut _))).as_bool());
                     before != icons.len()
@@ -398,41 +417,36 @@ pub fn reassert() {
         return;
     }
     unsafe {
-        let _ = SetWindowPos(HWND(me as *mut _), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let _ =
+            SetWindowPos(HWND(me as *mut _), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
     broadcast_created();
 }
 
 /// Creates our Shell_TrayWnd. Must run on a thread with a message loop.
-pub unsafe fn create(sink: flume::Sender<OsEvent>) {
+pub fn create(sink: flume::Sender<OsEvent>) {
     let _ = SINK.set(sink);
+    use super::window::{Spec, create};
+    let Some(h) = create(Spec {
+        class: w!("Shell_TrayWnd"),
+        title: PCWSTR::null(),
+        wndproc: Some(tray_proc),
+        ex_style: WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        style: WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+        parent: None,
+    }) else {
+        return;
+    };
+    // some apps look for the notification area inside the taskbar
+    let _ = create(Spec {
+        class: w!("TrayNotifyWnd"),
+        title: PCWSTR::null(),
+        wndproc: Some(def_proc),
+        ex_style: WINDOW_EX_STYLE(0),
+        style: WS_CHILD,
+        parent: Some(h),
+    });
     unsafe {
-        let hinst = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
-        let class = w!("Shell_TrayWnd");
-        let wc = WNDCLASSW { lpfnWndProc: Some(tray_proc), hInstance: hinst.into(), lpszClassName: class, ..Default::default() };
-        RegisterClassW(&wc);
-        let Ok(h) = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            class,
-            PCWSTR::null(),
-            WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-            0,
-            0,
-            0,
-            0,
-            None,
-            None,
-            Some(hinst.into()),
-            None,
-        ) else {
-            eprintln!("caelum: could not create the tray window");
-            return;
-        };
-        // some apps look for the notification area inside the taskbar
-        let child = w!("TrayNotifyWnd");
-        let wc2 = WNDCLASSW { lpfnWndProc: Some(def_proc), hInstance: hinst.into(), lpszClassName: child, ..Default::default() };
-        RegisterClassW(&wc2);
-        let _ = CreateWindowExW(WINDOW_EX_STYLE(0), child, PCWSTR::null(), WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hinst.into()), None);
         WINDOW.store(h.0 as isize, Ordering::Relaxed);
         let _ = SetTimer(Some(h), TIMER_ID, 1000, None);
         // overlay badges are looked up on the first Shell_TrayWnd too
@@ -447,7 +461,8 @@ pub fn release() {
     let me = WINDOW.swap(0, Ordering::Relaxed);
     if me != 0 {
         unsafe {
-            let _ = SendMessageTimeoutW(HWND(me as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None);
+            let _ =
+                SendMessageTimeoutW(HWND(me as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 1000, None);
         }
     }
     broadcast_created();
@@ -456,14 +471,14 @@ pub fn release() {
 /// Forwards a click on an icon in our popout to its app (as if it was
 /// clicked in the notification area). Right click opens the app's own menu.
 pub fn click(id: &str, right: bool) {
-    let Some(i) = ICONS.lock().unwrap().iter().find(|i| i.id == id).cloned() else { return };
+    let Some(i) = super::lock(&ICONS).iter().find(|i| i.id == id).cloned() else { return };
     if i.callback == 0 {
         return;
     }
     unsafe {
         let mut pt = POINT::default();
         let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
-        *LAST_CLICK.lock().unwrap() = (pt.x, pt.y);
+        *super::lock(&LAST_CLICK) = (pt.x, pt.y);
         // the app needs foreground rights to show its menu / window
         let mut pid = 0u32;
         GetWindowThreadProcessId(HWND(i.hwnd as *mut _), Some(&mut pid));
@@ -491,7 +506,5 @@ pub fn click(id: &str, right: bool) {
             }
         }
     }
-    if debug() {
-        eprintln!("tray: click {} right={right} v{}", i.id, i.version);
-    }
+    log::debug!("tray: click {} right={right} v{}", i.id, i.version);
 }

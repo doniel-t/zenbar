@@ -1,4 +1,4 @@
-﻿use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,7 +21,7 @@ pub struct Config {
     pub corner_taper: f32,
     /// Hide the native Windows taskbar while caelum runs (restored on exit).
     pub hide_taskbar: bool,
-    /// Global hotkey that opens the launcher, e.g. "ctrl+space", "alt+space".
+    /// Global hotkey that opens the launcher, e.g. "win+space", "alt+space".
     /// Combos Windows reserves (Win + Space switches input languages) are
     /// intercepted, so Windows no longer sees them.
     pub launcher_hotkey: String,
@@ -35,12 +35,12 @@ pub struct Config {
     pub blur: bool,
     /// How much to darken the screen behind popouts (0..1).
     pub dim: f32,
-    /// Name shown on the dashboard profile card.
+    /// Name shown on the dashboard. Empty = your Windows account's name.
     pub user_name: String,
     /// Profile picture for the dashboard (png / jpg). Defaults to
-    /// %APPDATA%\caelumvatar.png (or .jpg) when empty.
+    /// `avatar.png` (or .jpg) in the data folder (`config::dir()`) when empty.
     pub avatar: String,
-    /// Weather location for the dashboard.
+    /// Weather location for the dashboard (both coordinates 0 = no weather).
     pub weather_city: String,
     pub weather_lat: f32,
     pub weather_lon: f32,
@@ -106,28 +106,19 @@ impl Default for Config {
             apps_per_monitor: true,
             blur: true,
             dim: 0.05,
-            user_name: "Donel".into(),
+            user_name: String::new(),
             avatar: String::new(),
-            weather_city: "Ingolstadt".into(),
-            weather_lat: 48.7665,
-            weather_lon: 11.4251,
+            weather_city: String::new(),
+            weather_lat: 0.0,
+            weather_lon: 0.0,
             icon_theme: true,
             icon_grayscale: true,
             icon_mono: true,
             previews: true,
             preview_delay_ms: 350,
             launcher_home: vec![
-                group("Web & AI", &["Zen", "Claude", "ChatGPT"]),
-                group("Social", &["Discord", "WhatsApp"]),
-                group(
-                    "Create",
-                    &["VS Code | Visual Studio Code", "Clip Studio | C:\\Program Files\\CELSYS\\CLIP STUDIO 1.5\\CLIP STUDIO PAINT\\CLIPStudioPaint.exe"],
-                ),
-                group("Games", &["League | League of Legends", "VALORANT", "Deadlock"]),
-                group(
-                    "Folders",
-                    &["Discord Pfps | ~\\Pictures\\Discord Pfps", "Reactions | ~\\Pictures\\Reaction Images", "Dokumente | ~\\Documents"],
-                ),
+                group("Apps", &["File Explorer", "Settings", "Terminal"]),
+                group("Folders", &["Documents | ~\\Documents", "Downloads | ~\\Downloads", "Pictures | ~\\Pictures"]),
             ],
             reaction_dir: "~\\Pictures\\Reaction Images".into(),
             deepl_key: String::new(),
@@ -159,13 +150,12 @@ pub fn dir() -> PathBuf {
         let d = home.join(".config").join("caelum");
         let _ = std::fs::create_dir_all(&d);
         // one-time migration from the old AppData location
-        if !d.join("config.toml").exists() {
-            if let Some(old) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("caelum")) {
-                if let Ok(entries) = std::fs::read_dir(&old) {
-                    for e in entries.flatten() {
-                        let _ = std::fs::copy(e.path(), d.join(e.file_name()));
-                    }
-                }
+        if !d.join("config.toml").exists()
+            && let Some(old) = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("caelum"))
+            && let Ok(entries) = std::fs::read_dir(&old)
+        {
+            for e in entries.flatten() {
+                let _ = std::fs::copy(e.path(), d.join(e.file_name()));
             }
         }
         d
@@ -174,19 +164,121 @@ pub fn dir() -> PathBuf {
 }
 
 impl Config {
-    pub fn load() -> Self {
+    /// Reads `config.toml`, creating it on first run. Options the file lacks
+    /// are added to it (its comments and everything else are kept).
+    ///
+    /// A file that doesn't parse is never overwritten: it's copied to
+    /// `config.toml.bad`, caelum runs on the defaults, and the problem is
+    /// returned so the UI can show it.
+    pub fn load() -> (Config, Option<String>) {
         let path = dir().join("config.toml");
-        let cfg = match std::fs::read_to_string(&path) {
-            Ok(s) => toml::from_str(&s).unwrap_or_else(|e| {
-                eprintln!("caelum: invalid config ({e}), using defaults");
-                Config::default()
-            }),
-            Err(_) => Config::default(),
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            let cfg = Config::default();
+            if let Ok(text) = toml::to_string_pretty(&cfg) {
+                write_or_log(&path, &text);
+            }
+            return (cfg, None);
         };
-        // Rewrite so new options show up in the file (unknown old keys are dropped).
-        if let Ok(s) = toml::to_string_pretty(&cfg) {
-            let _ = std::fs::write(&path, s);
+        match toml::from_str::<Config>(&text) {
+            Ok(cfg) => {
+                if let Some(updated) = with_missing_keys(&text, &cfg) {
+                    write_or_log(&path, &updated);
+                }
+                (cfg, None)
+            }
+            Err(e) => {
+                let problem = format!("config.toml has an error, using defaults: {}", e.message().trim());
+                log::error!("{problem} ({e})");
+                let _ = std::fs::copy(&path, dir().join("config.toml.bad"));
+                (Config::default(), Some(problem))
+            }
         }
-        cfg
+    }
+}
+
+/// `text` with every option of `cfg` it lacks added; `None` when nothing is missing.
+fn with_missing_keys(text: &str, cfg: &Config) -> Option<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().ok()?;
+    let full: toml_edit::DocumentMut = toml::to_string_pretty(cfg).ok()?.parse().ok()?;
+    let mut added = false;
+    for (key, item) in full.iter() {
+        if !doc.contains_key(key) {
+            doc.insert(key, item.clone());
+            added = true;
+        }
+    }
+    added.then(|| doc.to_string())
+}
+
+/// Writes a whole file safely: to a temporary file first, then renamed over
+/// the old one, so a crash mid-write never leaves half a file.
+pub fn write_atomic(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// [`write_atomic`], logging a failure instead of returning it.
+pub fn write_or_log(path: &std::path::Path, contents: &str) {
+    if let Err(e) = write_atomic(path, contents) {
+        log::warn!("could not write {}: {e}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_home_and_variables() {
+        let home = std::env::var("USERPROFILE").unwrap_or_default();
+        assert_eq!(expand_path("~\\Pictures"), format!("{home}\\Pictures"));
+        let windir = std::env::var("WINDIR").unwrap_or_default();
+        assert_eq!(expand_path("%WINDIR%\\System32"), format!("{windir}\\System32"));
+        assert_eq!(expand_path("  C:\\plain  "), "C:\\plain");
+        // an unclosed % is left alone
+        assert_eq!(expand_path("50%"), "50%");
+    }
+
+    #[test]
+    fn default_config_round_trips() {
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(toml::to_string_pretty(&back).unwrap(), text);
+    }
+
+    #[test]
+    fn missing_options_are_added_and_comments_kept() {
+        let text = "# my comment\nbar_height = 50.0 # tall\n\n[[launcher_home]]\ntitle = \"A\"\nitems = [\"x\"]\n";
+        let cfg: Config = toml::from_str(text).unwrap();
+        let updated = with_missing_keys(text, &cfg).expect("options were missing");
+        assert!(updated.contains("# my comment") && updated.contains("# tall"));
+        let back: Config = toml::from_str(&updated).unwrap();
+        assert_eq!(back.bar_height, 50.0);
+        assert_eq!(back.launcher_home.len(), 1);
+        assert_eq!(back.launcher_hotkey, Config::default().launcher_hotkey);
+        // nothing left to add the second time
+        assert!(with_missing_keys(&updated, &back).is_none());
+    }
+
+    /// Every option is documented in the README and shown in config.example.toml.
+    #[test]
+    fn docs_cover_every_option() {
+        let readme = include_str!("../README.md");
+        let example_text = include_str!("../config.example.toml");
+        let example: toml::Table = toml::from_str(example_text).expect("config.example.toml parses");
+        toml::from_str::<Config>(example_text).expect("config.example.toml is a valid config");
+        let defaults: toml::Table = toml::from_str(&toml::to_string(&Config::default()).unwrap()).unwrap();
+        for key in defaults.keys() {
+            assert!(readme.contains(&format!("`{key}`")), "README.md doesn't document `{key}`");
+            assert!(example.contains_key(key), "config.example.toml lacks `{key}`");
+        }
+    }
+
+    #[test]
+    fn missing_keys_get_defaults() {
+        let cfg: Config = toml::from_str("bar_height = 50.0").unwrap();
+        assert_eq!(cfg.bar_height, 50.0);
+        assert_eq!(cfg.launcher_hotkey, Config::default().launcher_hotkey);
     }
 }

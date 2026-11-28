@@ -726,17 +726,18 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 name = "caelum"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "chrono",
  "flume",
  "gpui",
  "image",
+ "log",
  "raw-window-handle",
  "resvg",
  "serde",
  "serde_json",
  "smallvec",
  "toml 0.8.23",
+ "toml_edit 0.22.27",
  "windows 0.61.3",
 ]
 
