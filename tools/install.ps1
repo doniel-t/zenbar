@@ -17,12 +17,18 @@
     powershell -ExecutionPolicy Bypass -File install.ps1 -NoBuild     (repo) use the existing build
     powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall   remove it again
 
+  The Papirus icon theme (GPL-3.0, about 17 MB) can come along for the dock's
+  icons: the script asks, or -IconPack / -NoIconPack decide (ZENBAR_ICONPACK=1
+  or 0 for the irm | iex way). It goes to %USERPROFILE%\.config\zenbar\icons.
+
   Uninstalling keeps your settings (%USERPROFILE%\.config\zenbar).
   ZENBAR_REPO (owner/name) picks another GitHub repository to download from.
 #>
 param(
     [switch]$NoBuild,
     [switch]$Uninstall,
+    [switch]$IconPack,
+    [switch]$NoIconPack,
     [string]$Repo = $(if ($env:ZENBAR_REPO) { $env:ZENBAR_REPO } else { 'doniel-t/zenbar' })
 )
 $ErrorActionPreference = 'Stop'
@@ -36,6 +42,8 @@ $ApprovedKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Startup
 $Files = 'zenbar.exe', 'zenbar_hook.dll'
 # the release asset every release carries (see .github/workflows/release.yml)
 $ReleaseZip = 'zenbar-windows-x64.zip'
+# where zenbar looks for icon themes (see src/sys/iconpack.rs)
+$IconsDir = Join-Path $env:USERPROFILE '.config\zenbar\icons'
 
 # Stops a running zenbar and gives the taskbar back (a killed zenbar can't do that itself).
 function Stop-Zenbar {
@@ -104,6 +112,55 @@ function Get-Source {
     return $temp
 }
 
+# Whether to download the Papirus icon theme: the switches or ZENBAR_ICONPACK
+# decide; otherwise ask, unless it's already there or nobody can answer.
+function Test-WantIconPack {
+    if ($NoIconPack -or $env:ZENBAR_ICONPACK -eq '0') { return $false }
+    if ($IconPack -or $env:ZENBAR_ICONPACK -eq '1') { return $true }
+    if (Test-Path (Join-Path $IconsDir 'papirus\Papirus\64x64\apps')) { return $false }
+    try {
+        $answer = Read-Host 'Also download the Papirus icon theme for the dock''s app icons (about 17 MB, GPL-3.0)? [Y/n]'
+    } catch {
+        return $false # a non-interactive session
+    }
+    return $answer -notmatch '^\s*n'
+}
+
+# Downloads the newest Papirus release and unpacks only what zenbar uses:
+# the 64 px app icons, the monochrome 22 px app and tray icons, and the licence.
+function Install-IconPack([string]$Target) {
+    $ProgressPreference = 'SilentlyContinue'
+    $latest = Invoke-RestMethod 'https://api.github.com/repos/PapirusDevelopmentTeam/papirus-icon-theme/releases/latest'
+    $tag = $latest.tag_name
+    Write-Host "Downloading the Papirus icon theme $tag..."
+    $zip = Join-Path ([IO.Path]::GetTempPath()) "papirus-$tag-$(Get-Random).zip"
+    Invoke-WebRequest "https://github.com/PapirusDevelopmentTeam/papirus-icon-theme/archive/refs/tags/$tag.zip" -OutFile $zip -UseBasicParsing
+    $keep = 'Papirus/64x64/apps/', 'Papirus/22x22/symbolic/apps/', 'Papirus/22x22/panel/'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+    $made = New-Object 'System.Collections.Generic.HashSet[string]'
+    $count = 0
+    try {
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName.EndsWith('/')) { continue }
+            # entries start with "papirus-icon-theme-<version>/"
+            $rel = $entry.FullName.Substring($entry.FullName.IndexOf('/') + 1)
+            $wanted = ($rel -eq 'LICENSE') -or @($keep | Where-Object { $rel.StartsWith($_) }).Count -gt 0
+            if (-not $wanted) { continue }
+            # symlinks come out as small text files naming their target; zenbar follows those
+            $dest = Join-Path $Target ($rel -replace '/', '\')
+            $dir = Split-Path $dest
+            if ($made.Add($dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+            $count++
+        }
+    } finally {
+        $archive.Dispose()
+        Remove-Item $zip -ErrorAction SilentlyContinue
+    }
+    Write-Host "Papirus $tag ($count icons) is in $Target"
+}
+
 if ($Uninstall) {
     Stop-Zenbar
     Remove-Item $Shortcut -ErrorAction SilentlyContinue
@@ -156,6 +213,15 @@ foreach ($name in $values.Keys) { Set-ItemProperty $UninstallKey -Name $name -Va
 Set-ItemProperty $UninstallKey -Name NoModify -Value 1 -Type DWord
 Set-ItemProperty $UninstallKey -Name NoRepair -Value 1 -Type DWord
 Set-ItemProperty $UninstallKey -Name EstimatedSize -Value $sizeKb -Type DWord
+
+# The icon theme, before zenbar starts (it reads the icons once at start).
+if (Test-WantIconPack) {
+    try {
+        Install-IconPack (Join-Path $IconsDir 'papirus')
+    } catch {
+        Write-Warning "Couldn't get the Papirus icon theme ($_). zenbar uses the apps' own icons; run the installer again with -IconPack to retry."
+    }
+}
 
 # Start it. On launch zenbar points its autostart entry (if you have it on)
 # at this copy.

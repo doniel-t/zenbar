@@ -40,6 +40,8 @@ irm https://github.com/doniel-t/zenbar/releases/latest/download/install.ps1 | ie
 This downloads the latest release and installs it to
 `%LOCALAPPDATA%\Programs\zenbar`. It adds **zenbar** to the Start menu, so
 Windows Search finds it, and to *Settings → Apps*, so you can uninstall it.
+It asks whether to also download the [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)
+icon theme for the dock's app icons (about 17 MB, see [Icon theme](#icon-theme)).
 Then it starts zenbar. From then on zenbar starts with Windows (switch that off
 in its Settings flyout).
 
@@ -87,7 +89,7 @@ need more:
 | `:r` reaction images | A folder set as `reaction_dir` in the config |
 | Readings and romaji in `:j` | The Japanese input method installed |
 | Translations in `:j` | A DeepL API key (`deepl_key`) |
-| Themed taskbar icons | The Papirus icon theme copied into the data folder (see [Icon theme](#icon-theme)) |
+| Themed dock icons | The Papirus icon theme (the installer offers to download it, see [Icon theme](#icon-theme)) |
 
 ### Autostart
 
@@ -138,6 +140,7 @@ again to update.
 | Option | Does |
 |---|---|
 | `-NoBuild` | Installs the existing `target\release` build without building |
+| `-IconPack` / `-NoIconPack` | Downloads (or updates) the Papirus icons / skips them, without asking. With `irm … \| iex`, set `$env:ZENBAR_ICONPACK = '1'` or `'0'` first |
 | `-Uninstall` | Uninstalls (see [Install](#install)) |
 
 **Publishing a release:** bump `version` in `Cargo.toml`, commit, then push a
@@ -340,12 +343,18 @@ With `icon_theme = true`, the dock's app icons come from
 
 1. your own overrides: `<exe name>.svg` or `.png` (for example `discord.png`);
 2. the [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)
-   icon theme, if you clone it to `icons\papirus\`, matched by exe name, app
-   name and a few Windows aliases. `icon_mono = true` prefers Papirus'
-   monochrome icons.
+   icon theme in `icons\papirus\`, matched by exe name, app name and a few
+   Windows aliases. `icon_mono = true` prefers Papirus' monochrome icons.
 
-Apps without a match keep their real icon. Icons elsewhere in Windows are
-never touched.
+The installer offers to download Papirus. It fetches the newest release from
+Papirus' GitHub and keeps only what zenbar uses (the 64 px app icons, the
+monochrome 22 px app and tray icons, and the licence). Run the installer with
+`-IconPack` later to add or update it. A full `git clone` of Papirus into
+`icons\papirus\` works too.
+
+Apps without a match keep their real icon, so everything works without
+Papirus. Icons elsewhere in Windows are never touched. Papirus is GPL-3.0 and
+isn't part of zenbar's release; its licence is downloaded with it.
 
 ### Multiple monitors
 
