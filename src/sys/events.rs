@@ -11,6 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone)]
 pub enum OsEvent {
     Foreground,
+    /// The foreground window moved or resized (e.g. left fullscreen).
+    ForegroundMoved,
     WindowsChanged,
     /// A window asked for attention (FlashWindowEx) — e.g. a Discord DM.
     Flash(isize),
@@ -117,6 +119,13 @@ unsafe extern "system" fn win_event(
         if event != EVENT_SYSTEM_FOREGROUND && GetAncestor(hwnd, GA_ROOT) != hwnd {
             return;
         }
+        // Moves fire constantly; only the foreground window's matter (fullscreen).
+        if event == EVENT_OBJECT_LOCATIONCHANGE {
+            if hwnd == GetForegroundWindow() {
+                emit(OsEvent::ForegroundMoved);
+            }
+            return;
+        }
     }
     emit(if event == EVENT_SYSTEM_FOREGROUND { OsEvent::Foreground } else { OsEvent::WindowsChanged });
 }
@@ -147,6 +156,7 @@ pub fn spawn(tx: flume::Sender<OsEvent>, updates: flume::Sender<super::Update>, 
                 (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
                 (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
                 (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+                (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
             ];
             for (a, b) in ranges {
                 let hook =

@@ -190,6 +190,7 @@ impl Worker {
             OsEvent::TrayChanged => self.send(Update::Tray(tray::snapshot())),
             OsEvent::DisplayChanged => self.display_changed_at = Some(Instant::now()),
             OsEvent::Foreground => self.foreground_changed(),
+            OsEvent::ForegroundMoved => self.update_fullscreen(),
             OsEvent::WindowsChanged => self.windows_changed(),
         }
     }

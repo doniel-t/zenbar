@@ -1,6 +1,6 @@
 [package]
 name = "zenbar"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "A smooth, animated dark desktop shell (bottom bar + popouts) for Windows 11, built with GPUI"
 
