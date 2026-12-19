@@ -68,16 +68,22 @@ impl Shell {
         self.popout.is_some_and(|p| p.is_preview())
     }
 
-    /// The mouse moved onto a running app's icon (`group`: its windows).
-    pub fn enter_icon(&mut self, group: Vec<Hwnd>, monitor: usize, anchor_x: f32, cx: &mut Context<Self>) {
+    /// The mouse moved onto a running app's icon (`group`: its windows;
+    /// `aiming`: the mouse is heading up, towards an open preview).
+    pub fn enter_icon(&mut self, group: Vec<Hwnd>, monitor: usize, x: f32, aiming: bool, cx: &mut Context<Self>) {
         let Some(&hwnd) = group.first() else {
             self.leave_icon(monitor, cx);
             return;
         };
-        self.preview_group = group;
+        // an open preview keeps its own windows until it really switches
+        self.hover_group = group;
         let delay = Duration::from_millis(self.cfg.preview_delay_ms);
-        let target = Target { hwnd, monitor, anchor_x };
-        let action = self.preview_hover.enter_icon(target, self.preview_showing(), Instant::now(), delay);
+        let target = Target { hwnd, monitor, anchor_x: x };
+        let showing = match self.popout {
+            Some(Popout::Preview(h)) => Some(h),
+            _ => None,
+        };
+        let action = self.preview_hover.enter_icon(target, showing, aiming, Instant::now(), delay);
         if self.preview_allowed() {
             self.run_hover(action, cx);
         }
@@ -104,10 +110,15 @@ impl Shell {
         self.preview_hover.icon_monitor()
     }
 
+    fn open_preview(&mut self, t: Target, cx: &mut Context<Self>) {
+        self.preview_group = self.hover_group.clone();
+        self.open(Popout::Preview(t.hwnd), t.monitor, t.anchor_x, cx);
+    }
+
     fn run_hover(&mut self, action: Action, cx: &mut Context<Self>) {
         match action {
             Action::Nothing => {}
-            Action::Open(t) => self.open(Popout::Preview(t.hwnd), t.monitor, t.anchor_x, cx),
+            Action::Open(t) => self.open_preview(t, cx),
             Action::OpenAfter(delay, generation) => {
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(delay).await;
@@ -115,7 +126,7 @@ impl Shell {
                         if let Some(t) = s.preview_hover.open_due(generation)
                             && s.preview_allowed()
                         {
-                            s.open(Popout::Preview(t.hwnd), t.monitor, t.anchor_x, cx);
+                            s.open_preview(t, cx);
                         }
                     });
                 })

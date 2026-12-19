@@ -359,15 +359,16 @@ impl Bar {
             .h(px(CHIP_H))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
                 let x = f32::from(ev.position.x);
+                let aiming = this.note_motion(ev.position);
                 this.dock_mouse = Some(x);
                 // no previews while an icon is dragged
                 let over = if cx.has_active_drag() { None } else { this.dock_item_at(x) };
-                this.set_dock_hover(over, cx);
+                this.set_dock_hover(over, aiming, cx);
                 cx.notify();
             }))
             .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
                 if !*hovered {
-                    this.set_dock_hover(None, cx);
+                    this.set_dock_hover(None, false, cx);
                 }
                 if !*hovered && this.dock_mouse.is_some() {
                     this.dock_mouse = None;

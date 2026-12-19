@@ -52,6 +52,10 @@ pub struct Overlay {
     was_active: bool,
     /// One live thumbnail per window of the previewed app (None = minimized).
     thumbs: Vec<(isize, Option<Thumb>)>,
+    /// Where each preview card is drawn (slides when the order changes).
+    pub(crate) card_x: Springs<isize>,
+    /// The preview card being dragged (set when the drag starts).
+    pub(crate) drag_card: std::rc::Rc<std::cell::Cell<Option<isize>>>,
     /// Last seen frames of the previewed windows that are minimized.
     pub(crate) snaps: std::collections::HashMap<isize, crate::sys::snapshot::Snap>,
     /// The preview sits against the left screen edge: draw it as a corner panel.
@@ -137,6 +141,8 @@ impl Overlay {
             activated: false,
             was_active: false,
             thumbs: Vec::new(),
+            card_x: Springs::new(MORPH_CFG),
+            drag_card: Default::default(),
             snaps: std::collections::HashMap::new(),
             left_corner: false,
             wave_image: Default::default(),
@@ -267,6 +273,7 @@ impl Overlay {
         m |= self.hover.step(dt);
         m |= self.springs.step(dt);
         m |= self.pops.step(dt);
+        m |= self.card_x.step(dt);
         for g in &mut self.dashboard.gauges {
             m |= g.step(dt);
         }
@@ -409,6 +416,9 @@ impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dt = self.clock.tick();
         self.check_pointer_left(window, cx);
+        if !cx.has_active_drag() {
+            self.drag_card.set(None);
+        }
         let vw = f32::from(window.viewport_size().width);
         // The surface and thumbnails stay anchored to the top of the bar,
         // even when the overlay window stretches behind it.
@@ -503,16 +513,18 @@ impl Render for Overlay {
             let (cards, th) = self.preview_layout();
             let (tw_total, th_total) = self.target_size(Popout::Preview(0));
             let (sx, sy) = (w / tw_total.max(1.0), h / th_total.max(1.0));
-            let mut x = left;
-            for ((_, t), (_, tw, _)) in self.thumbs.iter().zip(cards.iter()) {
+            let offsets = self.card_offsets(&cards);
+            let dragged = self.dragged_card();
+            for (((hwnd, t), (_, tw, _)), offset) in self.thumbs.iter().zip(cards.iter()).zip(offsets) {
                 if let Some(t) = t {
-                    let tx = x + PV_PAD * sx;
+                    let tx = left + (offset + PV_PAD) * sx;
                     let ty = vh - h + PV_HEAD * sy;
                     let (tww, thh) = ((tw * sx).max(1.0), (th * sy).max(1.0));
                     let crop = ((top - ty) / thh).max(0.0);
-                    t.update((tx * scale, ty * scale, tww * scale, thh * scale), crop, content_alpha);
+                    // while a card is dragged the others fade back, like their cards
+                    let alpha = if dragged.is_some_and(|d| d != *hwnd) { 0.6 } else { 1.0 };
+                    t.update((tx * scale, ty * scale, tww * scale, thh * scale), crop, content_alpha * alpha);
                 }
-                x += (tw + PV_PAD * 2.0 + PV_GAP) * sx;
             }
         }
 

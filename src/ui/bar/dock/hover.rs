@@ -6,6 +6,7 @@
 //! coming back to the same icon wouldn't be noticed either.
 
 use super::super::Bar;
+use crate::state::heading_up;
 use gpui::*;
 
 impl Bar {
@@ -24,8 +25,21 @@ impl Bar {
             .map(|i| i.id.clone())
     }
 
+    /// Follows the mouse over the dock; true while it's heading up (towards
+    /// an open preview) rather than along the dock.
+    pub(in crate::ui::bar) fn note_motion(&mut self, pos: Point<Pixels>) -> bool {
+        let (x, y) = (f32::from(pos.x), f32::from(pos.y));
+        if let Some((lx, ly)) = self.dock_last {
+            // smoothed, so a single jittery event doesn't flip it
+            let (vx, vy) = self.dock_vel;
+            self.dock_vel = (vx * 0.6 + (x - lx) * 0.4, vy * 0.6 + (y - ly) * 0.4);
+        }
+        self.dock_last = Some((x, y));
+        heading_up(self.dock_vel.0, self.dock_vel.1)
+    }
+
     /// The mouse is now on this icon (or on none): tell the shell on change.
-    pub(in crate::ui::bar) fn set_dock_hover(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+    pub(in crate::ui::bar) fn set_dock_hover(&mut self, id: Option<String>, aiming: bool, cx: &mut Context<Self>) {
         if self.dock_hover == id {
             return;
         }
@@ -37,7 +51,7 @@ impl Bar {
         });
         self.dock_hover = id;
         self.shell.update(cx, |s, cx| match target {
-            Some((group, x)) => s.enter_icon(group, monitor, x, cx),
+            Some((group, x)) => s.enter_icon(group, monitor, x, aiming, cx),
             None => s.leave_icon(monitor, cx),
         });
     }
@@ -48,6 +62,8 @@ impl Bar {
         if window.is_window_hovered() {
             return;
         }
+        self.dock_last = None;
+        self.dock_vel = (0.0, 0.0);
         if self.dock_mouse.take().is_some() {
             for it in &mut self.dock {
                 it.press.set(0.0);

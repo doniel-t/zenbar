@@ -3,38 +3,62 @@
 
 use super::*;
 use crate::sys::shell::Hwnd;
-use std::sync::Arc;
 
-/// What travels with the cursor while a preview card is dragged.
+/// A preview card being dragged. Nothing travels with the cursor: the card
+/// itself is highlighted and the others slide out of its way.
 #[derive(Clone)]
 pub(crate) struct DragCard {
     hwnd: Hwnd,
-    icon: Option<Arc<RenderImage>>,
-    title: SharedString,
 }
 
 impl Render for DragCard {
     fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .max_w(px(220.))
-            .h(px(PV_HEAD))
-            .px(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(theme::rad(12.)))
-            .bg(theme::ca(theme::CONTAINER_HIGHEST(), 0.95))
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme::c(theme::ON_SURFACE()))
-            .when_some(self.icon.clone(), |d, i| d.child(img(i).size(px(16.)).flex_none()))
-            .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(self.title.clone()))
     }
 }
 
+/// Left edge of each card in the row (unscaled), from the cards' widths.
+pub(crate) fn card_slots(cards: &[(isize, f32, bool)]) -> Vec<f32> {
+    let mut x = 0.0;
+    cards
+        .iter()
+        .map(|(_, tw, _)| {
+            let at = x;
+            x += tw + PV_PAD * 2.0 + PV_GAP;
+            at
+        })
+        .collect()
+}
+
+/// The card whose slot (by the final layout, not the sliding one) holds `x`.
+fn slot_at(cards: &[(isize, f32, bool)], x: f32) -> Option<isize> {
+    let slots = card_slots(cards);
+    cards.iter().zip(slots).rev().find(|(_, left)| x >= *left).map(|((h, _, _), _)| *h)
+}
+
 impl Overlay {
+    /// Where each card is drawn right now (unscaled): its slot, reached with
+    /// a slide when the order changes. New cards start in place.
+    pub(crate) fn card_offsets(&mut self, cards: &[(isize, f32, bool)]) -> Vec<f32> {
+        self.card_x.retain(|h| cards.iter().any(|(c, _, _)| c == h));
+        cards
+            .iter()
+            .zip(card_slots(cards))
+            .map(|((h, _, _), slot)| {
+                self.card_x.set_from(*h, slot, slot);
+                self.card_x.get(h)
+            })
+            .collect()
+    }
+
+    /// The card being dragged, if any.
+    pub(crate) fn dragged_card(&self) -> Option<isize> {
+        self.drag_card.get()
+    }
+
     /// One card per window of the hovered app: title, close button and the
-    /// area DWM draws the live thumbnail into. Click = focus, middle = close.
+    /// area DWM draws the live thumbnail into. Click = focus, middle = close,
+    /// drag = reorder.
     pub(crate) fn preview_cards(
         &mut self,
         cards: Vec<(isize, f32, bool)>,
@@ -44,8 +68,28 @@ impl Overlay {
         let windows = self.shell.read(cx).windows.clone();
         let snaps = self.snaps.clone();
         let n = cards.len();
-        div().size_full().flex().gap(px(PV_GAP * sx)).children(cards.into_iter().enumerate().map(
-            |(i, (hwnd, tw, has_thumb))| {
+        let offsets = self.card_offsets(&cards);
+        let dragged = self.dragged_card();
+        let layout = cards.clone();
+        div()
+            .id("pv-row")
+            .relative()
+            .size_full()
+            // the slot under the cursor comes from the final layout, so cards
+            // sliding past it never swap back and forth
+            .on_drag_move::<DragCard>(cx.listener(move |this, ev: &DragMoveEvent<DragCard>, _w, cx| {
+                if !ev.bounds.contains(&ev.event.position) {
+                    return;
+                }
+                let x = f32::from(ev.event.position.x - ev.bounds.origin.x) / sx.max(0.01);
+                let moving = ev.drag(cx).hwnd;
+                if let Some(target) = slot_at(&layout, x)
+                    && target != moving
+                {
+                    this.shell.update(cx, |s, cx| s.reorder_preview(moving, target, cx));
+                }
+            }))
+            .children(cards.into_iter().zip(offsets).map(|((hwnd, tw, has_thumb), offset)| {
                 let info = windows.iter().find(|w| w.hwnd == hwnd).cloned();
                 let (title, icon_img, app) = match &info {
                     Some(w) => (w.title.clone(), w.icon.clone(), w.app_name.clone()),
@@ -55,20 +99,36 @@ impl Overlay {
                 let close_key: SharedString = format!("pv-close-{hwnd}").into();
                 let hv = self.hover.get(&card_key);
                 let close_hv = self.hover.get(&close_key);
-                let drag = DragCard { hwnd, icon: icon_img.clone(), title: title.clone().into() };
+                let drag_card = self.drag_card.clone();
+                let lifted = dragged == Some(hwnd);
+                let faded = dragged.is_some() && !lifted;
                 let small_icon = match &icon_img {
                     Some(src) => img(src.clone()).size(px(16.)).into_any_element(),
                     None => div().size(px(16.)).into_any_element(),
                 };
                 div()
-                    .id(("pv-card", i))
+                    .id(SharedString::from(format!("pv-card-{hwnd}")))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(offset * sx))
                     .w(px((tw + PV_PAD * 2.0) * sx))
-                    .h_full()
-                    .flex_none()
                     .flex()
                     .flex_col()
                     .rounded(px(theme::rad(14.)))
-                    .bg(theme::ca(theme::CONTAINER_HIGH(), if n > 1 { hv * 0.9 } else { 0.0 }))
+                    .border_2()
+                    .border_color(theme::ca(theme::PRIMARY(), if lifted { 1.0 } else { 0.0 }))
+                    .opacity(if faded { 0.6 } else { 1.0 })
+                    .bg(theme::ca(
+                        if lifted { theme::CONTAINER_HIGHEST() } else { theme::CONTAINER_HIGH() },
+                        if lifted {
+                            1.0
+                        } else if n > 1 {
+                            hv * 0.9
+                        } else {
+                            0.0
+                        },
+                    ))
                     .cursor_pointer()
                     .on_hover(self.hoverable(card_key, cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
@@ -78,17 +138,10 @@ impl Overlay {
                         });
                     }))
                     .when(n > 1, |d| {
-                        d.on_drag(drag, |d, _offset, _w, cx| cx.new(|_| d.clone())).on_drag_move::<DragCard>(
-                            cx.listener(move |this, ev: &DragMoveEvent<DragCard>, _w, cx| {
-                                if !ev.bounds.contains(&ev.event.position) {
-                                    return;
-                                }
-                                let dragged = ev.drag(cx).hwnd;
-                                if dragged != hwnd {
-                                    this.shell.update(cx, |s, cx| s.reorder_preview(dragged, hwnd, cx));
-                                }
-                            }),
-                        )
+                        d.on_drag(DragCard { hwnd }, move |d, _offset, _w, cx| {
+                            drag_card.set(Some(d.hwnd));
+                            cx.new(|_| d.clone())
+                        })
                     })
                     .on_mouse_down(
                         MouseButton::Middle,
@@ -122,7 +175,7 @@ impl Overlay {
                             )
                             .child(
                                 div()
-                                    .id(("pv-close", i))
+                                    .id(SharedString::from(format!("pv-close-{hwnd}")))
                                     .size(px(24.))
                                     .flex_none()
                                     .rounded(px(theme::rad(8.)))
@@ -201,9 +254,24 @@ impl Overlay {
                                     ),
                             }),
                     )
-            },
-        ))
+            }))
     }
 
     // ================================================================== volume
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PV_GAP, PV_PAD, card_slots, slot_at};
+
+    #[test]
+    fn slots_follow_the_card_widths() {
+        let cards = [(1, 100.0, true), (2, 200.0, true), (3, 50.0, false)];
+        let step = PV_PAD * 2.0 + PV_GAP;
+        assert_eq!(card_slots(&cards), [0.0, 100.0 + step, 300.0 + step * 2.0]);
+        assert_eq!(slot_at(&cards, 10.0), Some(1));
+        assert_eq!(slot_at(&cards, 100.0 + step + 1.0), Some(2));
+        assert_eq!(slot_at(&cards, 10_000.0), Some(3), "past the end: the last card");
+        assert_eq!(slot_at(&cards, -5.0), None);
+    }
 }

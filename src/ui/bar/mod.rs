@@ -96,6 +96,9 @@ pub struct Bar {
     dock_mouse: Option<f32>,
     /// Id of the running app's icon under the mouse (see `dock::hover`).
     dock_hover: Option<String>,
+    /// Last mouse position over the dock and its smoothed motion (aim).
+    dock_last: Option<(f32, f32)>,
+    dock_vel: (f32, f32),
     dock_cursor: Spring,
     /// The cursor spring is following the mouse (snapped on entering the row).
     dock_cursor_live: bool,
@@ -200,6 +203,8 @@ impl Bar {
             dock: Vec::new(),
             dock_mouse: None,
             dock_hover: None,
+            dock_last: None,
+            dock_vel: (0.0, 0.0),
             dock_cursor: Spring::new(0.0, dock::CURSOR_CFG),
             dock_cursor_live: false,
             anchors: Rc::new(RefCell::new(HashMap::new())),

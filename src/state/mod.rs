@@ -18,6 +18,7 @@ mod hover;
 mod popout;
 
 pub use elements::TaskbarElement;
+pub use hover::heading_up;
 
 use crate::config::Config;
 use crate::prefs::Prefs;
@@ -127,6 +128,8 @@ pub struct Shell {
     preview_hover: hover::PreviewHover,
     /// All windows of the app being previewed (one card each).
     pub preview_group: Vec<Hwnd>,
+    /// The windows of the hovered app, previewed once the hover settles.
+    hover_group: Vec<Hwnd>,
     /// The order the user dragged preview cards into (windows don't outlive
     /// a session, so this isn't saved).
     window_order: Vec<Hwnd>,
@@ -189,6 +192,7 @@ impl Shell {
             dash_tab_request: None,
             preview_hover: Default::default(),
             preview_group: Vec::new(),
+            hover_group: Vec::new(),
             window_order: Vec::new(),
             autostart: sys::autostart::is_enabled(),
             cmds,
