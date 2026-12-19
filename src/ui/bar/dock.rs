@@ -23,20 +23,20 @@ const ICON: f32 = 24.0;
 /// the row: the next icon on each side rises clearly, the one after a little,
 /// and the wave glides smoothly as the mouse moves along.
 ///
-/// How far (px) the wave reaches from the cursor (a broad Gaussian: the
-/// direct neighbours, one slot away, get ~80% of it, the next ones ~40%, so
-/// the row swells together instead of one icon ballooning).
-const MAG_REACH: f32 = 80.0;
+/// How far (px) the wave reaches from the cursor (a Gaussian: the direct
+/// neighbours, one slot away, get ~70% of it, the next ones ~20%). With the
+/// pop on top, the hovered icon ends up ~15% bigger than its neighbours.
+const MAG_REACH: f32 = 62.0;
 /// Extra icon scale from the wave, right under the cursor.
-const MAG_SCALE: f32 = 0.28;
+const MAG_SCALE: f32 = 0.29;
 /// How much the wave lifts icons (px; capped so icons stay inside the bar).
-const MAG_LIFT: f32 = 3.0;
+const MAG_LIFT: f32 = 2.6;
 /// The wave: fast and critically damped, so it never wobbles.
 const MAG_CFG: SpringCfg = SpringCfg { stiffness: 520.0, damping: 45.0 };
-/// Extra scale and lift (px) of the popped icon, on top of the wave: just
-/// enough to mark it (with its highlight and bounce), not to dwarf the rest.
-const POP_SCALE: f32 = 0.04;
-const POP_LIFT: f32 = 1.0;
+/// Extra scale and lift (px) of the popped icon, on top of the wave: enough
+/// to lead the wave (with its highlight and bounce), not to dwarf the rest.
+const POP_SCALE: f32 = 0.09;
+const POP_LIFT: f32 = 1.4;
 /// The pop: quick, with a slight overshoot (~8%) so it lands with a bounce.
 const POP_CFG: SpringCfg = SpringCfg { stiffness: 640.0, damping: 32.0 };
 /// The cursor the wave follows is smoothed (very fast, critically damped)
@@ -428,11 +428,12 @@ impl Bar {
         let bar_h = self.shell.read(cx).cfg.bar_height;
         let raw = (ICON * (0.6 + 0.4 * a.min(1.0)) * grow * (1.0 - 0.14 * press)).min(bar_h - 4.0);
         // GPUI floors an image's origin and ceils its size to device pixels
-        // independently, so a growing icon would wobble in 1px jumps. Grow it
-        // in whole pixel pairs around a fixed centre instead (the tiny
-        // epsilons keep the floor / ceil from tipping over).
+        // independently, so a growing icon would wobble unevenly. Grow it one
+        // whole device pixel at a time with a rounded origin instead: the
+        // finest steps that stay even (pixel pairs made the many icons of
+        // the wave visibly jump; the tiny epsilons keep floor / ceil steady).
         let scale = scale.max(0.5);
-        let size = ((raw * scale / 2.0).round() * 2.0).max(2.0) / scale - 0.01 / scale;
+        let size = (raw * scale).round().max(2.0) / scale - 0.01 / scale;
         let snap = |v: f32| (v * scale).round() / scale + 0.01 / scale;
         // launching: a few decaying hops until the app's window shows up
         let bounce = it
