@@ -10,6 +10,7 @@ pub mod desktops;
 pub mod events;
 pub mod extras;
 pub mod files;
+pub mod fullscreen;
 pub mod hotkey;
 pub mod iconpack;
 pub mod icons;

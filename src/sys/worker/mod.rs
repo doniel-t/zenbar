@@ -225,7 +225,7 @@ impl Worker {
     }
 
     fn update_fullscreen(&mut self) {
-        let fs = shell::fullscreen_monitor(&self.own);
+        let fs = super::fullscreen::fullscreen_monitor(&self.own);
         if fs != self.fullscreen {
             self.fullscreen = fs;
             self.send(Update::Fullscreen(fs));

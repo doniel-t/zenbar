@@ -411,7 +411,8 @@ monitor. When you plug in or unplug a monitor or change a resolution, zenbar
 restarts itself so every screen gets a correctly sized bar.
 
 With `hide_on_fullscreen = true`, a monitor's bar hides while a fullscreen app
-(game, video) is in front on that monitor.
+(game, video) is in front on that monitor. Screen overlays that cover the
+monitor, like the Win+Shift+S snipping screen, don't count: the bar stays.
 
 ---
 

@@ -422,35 +422,6 @@ pub fn single_instance() -> bool {
     }
 }
 
-/// If the foreground window covers its whole monitor (game / video),
-/// returns that monitor's handle.
-pub fn fullscreen_monitor(own: &[Hwnd]) -> Option<isize> {
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.is_invalid() || own.contains(&(fg.0 as isize)) {
-            return None;
-        }
-        let shell = GetShellWindow();
-        let desktop = GetDesktopWindow();
-        if fg == shell || fg == desktop {
-            return None;
-        }
-        let mut class = [0u16; 64];
-        let n = GetClassNameW(fg, &mut class);
-        let class = String::from_utf16_lossy(&class[..n as usize]);
-        if class == "WorkerW" || class == "Progman" {
-            return None;
-        }
-        let mut r = RECT::default();
-        if GetWindowRect(fg, &mut r).is_err() {
-            return None;
-        }
-        let m = monitor_of(fg.0 as isize);
-        (r.left <= m.rect.left && r.top <= m.rect.top && r.right >= m.rect.right && r.bottom >= m.rect.bottom)
-            .then_some(m.handle)
-    }
-}
-
 /// The edge curve: a tapered superellipse (exponent `taper`, default 0.5). It runs almost
 /// straight up the screen edge, bends tightly in the corner and fades into a
 /// long flat tail along the bar — thick in the corner, hair-thin at the ends,
