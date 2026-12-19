@@ -29,6 +29,10 @@ mod dock;
 
 const CHIP_H: f32 = 32.0;
 
+/// Solid ↔ translucent: critically damped and about as quick as a popout
+/// opening, so the bar fills in together with it.
+const GLASS_CFG: SpringCfg = SpringCfg { stiffness: 420.0, damping: 41.0 };
+
 /// Width of the music pill — the CPU / RAM pill matches it.
 const MEDIA_PILL_W: f32 = 176.0;
 
@@ -110,7 +114,8 @@ pub struct Bar {
     cpu: Spring,
     mem: Spring,
     vol: Spring,
-    /// 0 = solid bar, 1 = translucent (per screen).
+    /// 0 = solid bar, 1 = translucent (per screen, and only while no popout
+    /// is open on it).
     glass: Spring,
     scroll_accum: f32,
     _subs: Vec<Subscription>,
@@ -215,7 +220,7 @@ impl Bar {
             cpu: Spring::new(0.0, SpringCfg::QUICK),
             mem: Spring::new(0.0, SpringCfg::QUICK),
             vol: Spring::new(0.0, SpringCfg::SMOOTH),
-            glass: Spring::new(0.0, SpringCfg::GENTLE),
+            glass: Spring::new(0.0, GLASS_CFG),
             scroll_accum: 0.0,
             _subs: subs,
             _tick: tick,
@@ -319,7 +324,10 @@ impl Render for Bar {
         self.cpu.set(shell.stats.cpu);
         self.mem.set(shell.stats.mem);
         self.vol.set(shell.volume.map(|v| v.level).unwrap_or(0.0));
-        self.glass.set(if shell.is_translucent(self.monitor) { 1.0 } else { 0.0 });
+        // A translucent bar turns solid while a popout grows out of it, so
+        // the two read as one shape, and clears again once it closes.
+        let see_through = shell.is_translucent(self.monitor) && popout.is_none();
+        self.glass.set(if see_through { 1.0 } else { 0.0 });
         let hidden = shell.hidden_taskbar_elements(self.monitor);
         let enabled = |element| !hidden.contains(&element);
         let media_data = shell.media.clone();

@@ -327,7 +327,8 @@ zenbar doesn't understand), a red banner at the top says so.
   to show or hide that element **on the current monitor only**. The change
   shows immediately and is saved.
 - **Translucent bar** (per screen): the bar becomes see-through, and popouts
-  on that screen blur the whole screen behind them.
+  on that screen blur the whole screen behind them. While a popout or window
+  preview is open, the bar fades back to solid so the two read as one shape.
 - **Start with Windows**: see [Autostart](#autostart).
 - **Theme**: pick one of the [themes](#themes).
 - **Keyboard**: your installed input languages. Click one to switch. With the
