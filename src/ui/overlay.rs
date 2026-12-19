@@ -17,6 +17,9 @@ use std::time::Instant;
 
 const OPEN_CFG: SpringCfg = SpringCfg { stiffness: 420.0, damping: 31.0 }; // ~4% overshoot
 const CLOSE_CFG: SpringCfg = SpringCfg { stiffness: 700.0, damping: 54.0 };
+/// Previews rise out of the bar quickly and settle with barely a bounce
+/// (they appear on hover, so they mustn't feel slow or wobbly).
+const PREVIEW_OPEN_CFG: SpringCfg = SpringCfg { stiffness: 560.0, damping: 42.0 };
 const MORPH_CFG: SpringCfg = SpringCfg { stiffness: 460.0, damping: 36.0 };
 const FILLET: f32 = 16.0;
 
@@ -54,6 +57,8 @@ pub struct Overlay {
     thumbs: Vec<(isize, Option<Thumb>)>,
     /// Where each preview card is drawn (slides when the order changes).
     pub(crate) card_x: Springs<isize>,
+    /// When the preview opened: the clock of its cards' cascade.
+    pub(crate) cards_at: Instant,
     /// The preview card being dragged (set when the drag starts).
     pub(crate) drag_card: std::rc::Rc<std::cell::Cell<Option<isize>>>,
     /// Last seen frames of the previewed windows that are minimized.
@@ -142,6 +147,7 @@ impl Overlay {
             was_active: false,
             thumbs: Vec::new(),
             card_x: Springs::new(MORPH_CFG),
+            cards_at: Instant::now(),
             drag_card: Default::default(),
             snaps: std::collections::HashMap::new(),
             left_corner: false,
@@ -193,6 +199,9 @@ impl Overlay {
                         self.content.set(1.0);
                     } else {
                         self.content.snap(1.0);
+                        if p.is_preview() {
+                            self.cards_at = Instant::now();
+                        }
                     }
                     self.shown = Some(p);
                     self.kaomoji.seed = std::time::SystemTime::now()
@@ -206,7 +215,7 @@ impl Overlay {
                     self.launcher.epoch = epoch;
                     reset_launcher = true;
                 }
-                self.open.cfg = OPEN_CFG;
+                self.open.cfg = if p.is_preview() { PREVIEW_OPEN_CFG } else { OPEN_CFG };
                 self.open.set(1.0);
                 // Previews never steal focus; real popouts take it (keyboard, Esc).
                 let want_activate = !p.is_preview();
@@ -454,7 +463,8 @@ impl Render for Overlay {
             if self.open.value < 0.05 && self.open.target > 0.5 {
                 // fresh open: start at the destination and grow out of the bar
                 self.x.snap(cxp);
-                self.w.snap(tw * 0.7);
+                // previews rise at their full width; the rest also grow wider
+                self.w.snap(if p.is_preview() { tw } else { tw * 0.7 });
                 self.h.snap(th);
             }
             self.x.set(cxp);
@@ -505,25 +515,32 @@ impl Render for Overlay {
         let r_top = radius.min(sh / 2.0).min(w / 2.0);
         let fillet = FILLET.min(sh);
         let edge_fillet = if corner { (FILLET * 1.5).min(top.max(0.0)).min(sh) } else { 0.0 };
-        let content_alpha = smoothstep(0.45, 0.95, open.min(1.0)) * self.content.value.clamp(0.0, 1.0);
+        let is_preview_shown = self.shown.is_some_and(|p| p.is_preview());
+        // a preview's cards fade in with their own cascade, so it shows early
+        let (fade_from, fade_to) = if is_preview_shown { (0.1, 0.55) } else { (0.45, 0.95) };
+        let content_alpha = smoothstep(fade_from, fade_to, open.min(1.0)) * self.content.value.clamp(0.0, 1.0);
+        // Previews are laid out at their final size (never stretched while the
+        // surface morphs), centered in it; the surface clips them.
+        let (pv_w, pv_h) = if is_preview_shown { self.target_size(Popout::Preview(0)) } else { (w, h) };
+        let pv_left = if is_preview_shown && !corner_l { (w - pv_w) / 2.0 } else { 0.0 };
 
         // Live thumbnails follow the surface every frame.
         if matches!(self.shown, Some(Popout::Preview(_))) && !self.thumbs.is_empty() {
             let scale = window.scale_factor();
             let (cards, th) = self.preview_layout();
-            let (tw_total, th_total) = self.target_size(Popout::Preview(0));
-            let (sx, sy) = (w / tw_total.max(1.0), h / th_total.max(1.0));
             let offsets = self.card_offsets(&cards);
             let dragged = self.dragged_card();
-            for (((hwnd, t), (_, tw, _)), offset) in self.thumbs.iter().zip(cards.iter()).zip(offsets) {
+            let clip = (left * scale, top * scale, (left + w) * scale, vh * scale);
+            for (i, (((hwnd, t), (_, tw, _)), offset)) in self.thumbs.iter().zip(cards.iter()).zip(offsets).enumerate()
+            {
                 if let Some(t) = t {
-                    let tx = left + (offset + PV_PAD) * sx;
-                    let ty = vh - h + PV_HEAD * sy;
-                    let (tww, thh) = ((tw * sx).max(1.0), (th * sy).max(1.0));
-                    let crop = ((top - ty) / thh).max(0.0);
+                    let (reveal, rise) = self.card_reveal(i);
+                    let tx = left + pv_left + offset + PV_PAD;
+                    let ty = vh - pv_h + PV_HEAD + rise;
                     // while a card is dragged the others fade back, like their cards
                     let alpha = if dragged.is_some_and(|d| d != *hwnd) { 0.6 } else { 1.0 };
-                    t.update((tx * scale, ty * scale, tww * scale, thh * scale), crop, content_alpha * alpha);
+                    let dest = (tx * scale, ty * scale, tw * scale, th * scale);
+                    t.update(dest, clip, content_alpha * alpha * reveal);
                 }
             }
         }
@@ -555,8 +572,7 @@ impl Render for Overlay {
             }
             Some(Popout::Preview(_)) => {
                 let (cards, _) = self.preview_layout();
-                let (tw_total, _) = self.target_size(Popout::Preview(0));
-                self.preview_cards(cards, w / tw_total.max(1.0), cx).into_any_element()
+                self.preview_cards(cards, cx).into_any_element()
             }
             None => div().into_any_element(),
         };
@@ -706,10 +722,10 @@ impl Render for Overlay {
                         // bottom, so the growing surface reveals it from the bar up.
                         div()
                             .absolute()
-                            .left(px(0.))
+                            .left(px(pv_left))
                             .bottom(px(0.))
-                            .w(px(w))
-                            .h(px(h))
+                            .w(px(pv_w))
+                            .h(px(pv_h))
                             .opacity(content_alpha)
                             .child(content),
                     ),

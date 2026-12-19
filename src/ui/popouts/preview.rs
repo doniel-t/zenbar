@@ -30,6 +30,12 @@ pub(crate) fn card_slots(cards: &[(isize, f32, bool)]) -> Vec<f32> {
         .collect()
 }
 
+/// The preview's cards cascade in: each starts a little after the one
+/// before it (s), takes `CARD_IN` s, and rises `CARD_RISE` px as it fades in.
+const CARD_STAGGER: f32 = 0.045;
+const CARD_IN: f32 = 0.26;
+const CARD_RISE: f32 = 12.0;
+
 /// The card whose slot (by the final layout, not the sliding one) holds `x`.
 fn slot_at(cards: &[(isize, f32, bool)], x: f32) -> Option<isize> {
     let slots = card_slots(cards);
@@ -51,6 +57,14 @@ impl Overlay {
             .collect()
     }
 
+    /// How far card `i` is into its entrance: (opacity 0..1, px still below
+    /// its place).
+    pub(crate) fn card_reveal(&self, i: usize) -> (f32, f32) {
+        let t = self.cards_at.elapsed().as_secs_f32() - 0.03 - CARD_STAGGER * i as f32;
+        let p = (t / CARD_IN).clamp(0.0, 1.0);
+        (ease_out_cubic(p), CARD_RISE * (1.0 - ease_out_cubic(p)))
+    }
+
     /// The card being dragged, if any.
     pub(crate) fn dragged_card(&self) -> Option<isize> {
         self.drag_card.get()
@@ -59,12 +73,7 @@ impl Overlay {
     /// One card per window of the hovered app: title, close button and the
     /// area DWM draws the live thumbnail into. Click = focus, middle = close,
     /// drag = reorder.
-    pub(crate) fn preview_cards(
-        &mut self,
-        cards: Vec<(isize, f32, bool)>,
-        sx: f32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    pub(crate) fn preview_cards(&mut self, cards: Vec<(isize, f32, bool)>, cx: &mut Context<Self>) -> impl IntoElement {
         let windows = self.shell.read(cx).windows.clone();
         let snaps = self.snaps.clone();
         let n = cards.len();
@@ -81,7 +90,7 @@ impl Overlay {
                 if !ev.bounds.contains(&ev.event.position) {
                     return;
                 }
-                let x = f32::from(ev.event.position.x - ev.bounds.origin.x) / sx.max(0.01);
+                let x = f32::from(ev.event.position.x - ev.bounds.origin.x);
                 let moving = ev.drag(cx).hwnd;
                 if let Some(target) = slot_at(&layout, x)
                     && target != moving
@@ -89,7 +98,7 @@ impl Overlay {
                     this.shell.update(cx, |s, cx| s.reorder_preview(moving, target, cx));
                 }
             }))
-            .children(cards.into_iter().zip(offsets).map(|((hwnd, tw, has_thumb), offset)| {
+            .children(cards.into_iter().zip(offsets).enumerate().map(|(i, ((hwnd, tw, has_thumb), offset))| {
                 let info = windows.iter().find(|w| w.hwnd == hwnd).cloned();
                 let (title, icon_img, app) = match &info {
                     Some(w) => (w.title.clone(), w.icon.clone(), w.app_name.clone()),
@@ -102,6 +111,7 @@ impl Overlay {
                 let drag_card = self.drag_card.clone();
                 let lifted = dragged == Some(hwnd);
                 let faded = dragged.is_some() && !lifted;
+                let (reveal, rise) = self.card_reveal(i);
                 let small_icon = match &icon_img {
                     Some(src) => img(src.clone()).size(px(16.)).into_any_element(),
                     None => div().size(px(16.)).into_any_element(),
@@ -109,16 +119,16 @@ impl Overlay {
                 div()
                     .id(SharedString::from(format!("pv-card-{hwnd}")))
                     .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(offset * sx))
-                    .w(px((tw + PV_PAD * 2.0) * sx))
+                    .top(px(rise))
+                    .bottom(px(-rise))
+                    .left(px(offset))
+                    .w(px(tw + PV_PAD * 2.0))
                     .flex()
                     .flex_col()
                     .rounded(px(theme::rad(14.)))
                     .border_2()
                     .border_color(theme::ca(theme::PRIMARY(), if lifted { 1.0 } else { 0.0 }))
-                    .opacity(if faded { 0.6 } else { 1.0 })
+                    .opacity(reveal * if faded { 0.6 } else { 1.0 })
                     .bg(theme::ca(
                         if lifted { theme::CONTAINER_HIGHEST() } else { theme::CONTAINER_HIGH() },
                         if lifted {
