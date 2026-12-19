@@ -24,18 +24,17 @@ const ICON: f32 = 24.0;
 /// and the wave glides smoothly as the mouse moves along.
 ///
 /// How far (px) the wave reaches from the cursor (a Gaussian: the direct
-/// neighbours, one slot away, get ~60% of it, the next ones ~15%).
-const MAG_REACH: f32 = 54.0;
+/// neighbours, one slot away, get ~70% of it, the next ones ~25%).
+const MAG_REACH: f32 = 64.0;
 /// Extra icon scale from the wave, right under the cursor.
-const MAG_SCALE: f32 = 0.14;
-/// How much the wave lifts icons (px).
-const MAG_LIFT: f32 = 2.6;
+const MAG_SCALE: f32 = 0.30;
+/// How much the wave lifts icons (px; capped so icons stay inside the bar).
+const MAG_LIFT: f32 = 3.0;
 /// The wave: fast and critically damped, so it never wobbles.
 const MAG_CFG: SpringCfg = SpringCfg { stiffness: 520.0, damping: 45.0 };
-/// Extra scale and lift (px) of the popped icon, on top of the wave (the
-/// sum stays inside the bar).
-const POP_SCALE: f32 = 0.13;
-const POP_LIFT: f32 = 1.9;
+/// Extra scale and lift (px) of the popped icon, on top of the wave.
+const POP_SCALE: f32 = 0.16;
+const POP_LIFT: f32 = 2.0;
 /// The pop: quick, with a slight overshoot (~8%) so it lands with a bounce.
 const POP_CFG: SpringCfg = SpringCfg { stiffness: 640.0, damping: 32.0 };
 /// The cursor the wave follows is smoothed (very fast, critically damped)
@@ -422,7 +421,10 @@ impl Bar {
         let hv = pop.min(1.0).max(it.linked.value.clamp(0.0, 1.0));
         let press = it.press.value;
         let grow = 1.0 + MAG_SCALE * mag + POP_SCALE * pop;
-        let raw = ICON * (0.6 + 0.4 * a.min(1.0)) * grow * (1.0 - 0.14 * press);
+        // the bar window is cut to the bar's shape: a magnified icon must
+        // fit in it (the dock row is centered in the bar)
+        let bar_h = self.shell.read(cx).cfg.bar_height;
+        let raw = (ICON * (0.6 + 0.4 * a.min(1.0)) * grow * (1.0 - 0.14 * press)).min(bar_h - 4.0);
         // GPUI floors an image's origin and ceils its size to device pixels
         // independently, so a growing icon would wobble in 1px jumps. Grow it
         // in whole pixel pairs around a fixed centre instead (the tiny
@@ -438,7 +440,8 @@ impl Bar {
                 (s * 9.0).sin().abs() * 7.0 * (-s * 0.9).exp()
             })
             .unwrap_or(0.0);
-        let lift = MAG_LIFT * mag + POP_LIFT * pop + bounce;
+        let room = ((bar_h - size) / 2.0 - 1.5).max(0.0);
+        let lift = (MAG_LIFT * mag + POP_LIFT * pop).min(room) + bounce;
         let running = it.windows.len();
         let first = it.windows.first().map(|w| w.hwnd);
         let id = it.id.clone();
