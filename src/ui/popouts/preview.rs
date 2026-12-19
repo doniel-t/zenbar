@@ -1,6 +1,36 @@
-//! Hover previews: one card per window of the hovered app, with the live DWM thumbnail.
+//! Hover previews: one card per window of the hovered app, with the live DWM
+//! thumbnail. Cards can be dragged into another order.
 
 use super::*;
+use crate::sys::shell::Hwnd;
+use std::sync::Arc;
+
+/// What travels with the cursor while a preview card is dragged.
+#[derive(Clone)]
+pub(crate) struct DragCard {
+    hwnd: Hwnd,
+    icon: Option<Arc<RenderImage>>,
+    title: SharedString,
+}
+
+impl Render for DragCard {
+    fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(220.))
+            .h(px(PV_HEAD))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(theme::rad(12.)))
+            .bg(theme::ca(theme::CONTAINER_HIGHEST(), 0.95))
+            .text_size(px(12.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::c(theme::ON_SURFACE()))
+            .when_some(self.icon.clone(), |d, i| d.child(img(i).size(px(16.)).flex_none()))
+            .child(div().min_w(px(0.)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(self.title.clone()))
+    }
+}
 
 impl Overlay {
     /// One card per window of the hovered app: title, close button and the
@@ -25,6 +55,7 @@ impl Overlay {
                 let close_key: SharedString = format!("pv-close-{hwnd}").into();
                 let hv = self.hover.get(&card_key);
                 let close_hv = self.hover.get(&close_key);
+                let drag = DragCard { hwnd, icon: icon_img.clone(), title: title.clone().into() };
                 let small_icon = match &icon_img {
                     Some(src) => img(src.clone()).size(px(16.)).into_any_element(),
                     None => div().size(px(16.)).into_any_element(),
@@ -46,6 +77,19 @@ impl Overlay {
                             s.dismiss_preview(cx);
                         });
                     }))
+                    .when(n > 1, |d| {
+                        d.on_drag(drag, |d, _offset, _w, cx| cx.new(|_| d.clone())).on_drag_move::<DragCard>(
+                            cx.listener(move |this, ev: &DragMoveEvent<DragCard>, _w, cx| {
+                                if !ev.bounds.contains(&ev.event.position) {
+                                    return;
+                                }
+                                let dragged = ev.drag(cx).hwnd;
+                                if dragged != hwnd {
+                                    this.shell.update(cx, |s, cx| s.reorder_preview(dragged, hwnd, cx));
+                                }
+                            }),
+                        )
+                    })
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |this, _: &MouseDownEvent, _w, cx| {

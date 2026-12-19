@@ -113,6 +113,7 @@ impl Shell {
         // forget what belonged to windows that are gone
         let alive = |h: &Hwnd| w.iter().any(|x| x.hwnd == *h);
         self.flashing.retain(alive);
+        self.window_order.retain(alive);
         for (_, o) in self.overlays.extract_if(|h, _| !alive(h)) {
             release(cx, o.icon);
         }
@@ -123,6 +124,7 @@ impl Shell {
             && !alive(&h)
         {
             self.popout = None;
+            self.preview_hover.preview_gone();
         }
         self.windows = w
     }

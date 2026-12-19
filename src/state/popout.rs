@@ -1,11 +1,12 @@
 //! Which popout is open and where, the hover previews of app icons, and
 //! right-click menus.
 
+use super::hover::{Action, Target};
 use super::{Popout, Shell};
 use crate::sys::Cmd;
 use crate::sys::shell::Hwnd;
 use gpui::Context;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 impl Shell {
     pub fn open(&mut self, p: Popout, monitor: usize, anchor_x: f32, cx: &mut Context<Self>) {
@@ -20,6 +21,9 @@ impl Shell {
         }
         if p != Popout::Menu {
             self.cancel_menu();
+        }
+        if !p.is_preview() {
+            self.preview_hover.preview_gone();
         }
         self.popout = Some(p);
         self.popout_monitor = monitor;
@@ -44,6 +48,7 @@ impl Shell {
 
     pub fn close_popout(&mut self, cx: &mut Context<Self>) {
         self.cancel_menu();
+        self.preview_hover.preview_gone();
         if self.popout.is_some() {
             if self.popout == Some(Popout::Network) {
                 self.send(Cmd::WifiPanel(false));
@@ -59,75 +64,75 @@ impl Shell {
         self.cfg.previews && self.popout.is_none_or(|p| p.is_preview())
     }
 
-    pub fn icon_hover(
-        &mut self,
-        group: Vec<Hwnd>,
-        monitor: usize,
-        anchor_x: f32,
-        hovered: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(&hwnd) = group.first() else { return };
-        if hovered {
-            self.preview_group = group;
-        }
-        if !hovered {
-            if self.hover_icon.is_some_and(|(h, _, _)| h == hwnd) {
-                self.hover_icon = None;
-                self.schedule_preview_close(cx);
-            }
+    fn preview_showing(&self) -> bool {
+        self.popout.is_some_and(|p| p.is_preview())
+    }
+
+    /// The mouse moved onto a running app's icon (`group`: its windows).
+    pub fn enter_icon(&mut self, group: Vec<Hwnd>, monitor: usize, anchor_x: f32, cx: &mut Context<Self>) {
+        let Some(&hwnd) = group.first() else {
+            self.leave_icon(monitor, cx);
             return;
-        }
-        self.hover_icon = Some((hwnd, monitor, anchor_x));
-        if !self.preview_allowed() {
-            return;
-        }
-        if self.popout.is_some_and(|p| p.is_preview()) {
-            // Already previewing: glide straight to this window.
-            self.open(Popout::Preview(hwnd), monitor, anchor_x, cx);
-            return;
-        }
-        self.hover_gen += 1;
-        let generation = self.hover_gen;
+        };
+        self.preview_group = group;
         let delay = Duration::from_millis(self.cfg.preview_delay_ms);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update(cx, |s, cx| {
-                if s.hover_gen == generation
-                    && s.preview_allowed()
-                    && let Some((h, m, x)) = s.hover_icon
-                    && h == hwnd
-                {
-                    s.open(Popout::Preview(h), m, x, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub fn card_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        self.hover_card = hovered;
-        if !hovered {
-            self.schedule_preview_close(cx);
+        let target = Target { hwnd, monitor, anchor_x };
+        let action = self.preview_hover.enter_icon(target, self.preview_showing(), Instant::now(), delay);
+        if self.preview_allowed() {
+            self.run_hover(action, cx);
         }
     }
 
-    fn schedule_preview_close(&mut self, cx: &mut Context<Self>) {
-        self.hover_gen += 1;
-        let generation = self.hover_gen;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(180)).await;
-            let _ = this.update(cx, |s, cx| {
-                if s.hover_gen == generation
-                    && s.hover_icon.is_none()
-                    && !s.hover_card
-                    && s.popout.is_some_and(|p| p.is_preview())
-                {
-                    s.close_popout(cx);
-                }
-            });
-        })
-        .detach();
+    /// The mouse left the app icons of this monitor's dock.
+    pub fn leave_icon(&mut self, monitor: usize, cx: &mut Context<Self>) {
+        let action = self.preview_hover.leave_icon(monitor);
+        self.run_hover(action, cx);
+    }
+
+    /// The mouse entered or left the preview.
+    pub fn card_hover(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        let action = self.preview_hover.card(hovered);
+        self.run_hover(action, cx);
+    }
+
+    pub fn preview_card_hovered(&self) -> bool {
+        self.preview_hover.card_hovered()
+    }
+
+    /// The monitor whose dock icon the mouse is on.
+    pub fn hovered_icon_monitor(&self) -> Option<usize> {
+        self.preview_hover.icon_monitor()
+    }
+
+    fn run_hover(&mut self, action: Action, cx: &mut Context<Self>) {
+        match action {
+            Action::Nothing => {}
+            Action::Open(t) => self.open(Popout::Preview(t.hwnd), t.monitor, t.anchor_x, cx),
+            Action::OpenAfter(delay, generation) => {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |s, cx| {
+                        if let Some(t) = s.preview_hover.open_due(generation)
+                            && s.preview_allowed()
+                        {
+                            s.open(Popout::Preview(t.hwnd), t.monitor, t.anchor_x, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            Action::CloseAfter(delay, generation) => {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(delay).await;
+                    let _ = this.update(cx, |s, cx| {
+                        if s.preview_showing() && s.preview_hover.close_due(generation, Instant::now()) {
+                            s.close_popout(cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
     }
 
     fn cancel_menu(&mut self) {
@@ -152,9 +157,8 @@ impl Shell {
 
     /// Called when an icon is clicked: previews get out of the way.
     pub fn dismiss_preview(&mut self, cx: &mut Context<Self>) {
-        self.hover_gen += 1;
-        self.hover_card = false;
-        if self.popout.is_some_and(|p| p.is_preview()) {
+        self.preview_hover.dismiss();
+        if self.preview_showing() {
             self.close_popout(cx);
         }
     }

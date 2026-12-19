@@ -6,6 +6,7 @@
 //!
 //! * `apply`: taking in the worker's `Update`s;
 //! * `popout`: opening and closing popouts, hover previews, right-click menus;
+//! * `hover`: when hovering an app icon opens and closes its preview;
 //! * `choices`: the user's choices (dock order, per-screen elements,
 //!   translucency, theme, input language, autostart, launch counts);
 //! * `elements`: the bar elements that can be hidden per screen.
@@ -13,6 +14,7 @@
 mod apply;
 mod choices;
 mod elements;
+mod hover;
 mod popout;
 
 pub use elements::TaskbarElement;
@@ -122,13 +124,14 @@ pub struct Shell {
     pub dash_tab_request: Option<usize>,
 
     // preview hover tracking
-    hover_icon: Option<(Hwnd, usize, f32)>,
+    preview_hover: hover::PreviewHover,
     /// All windows of the app being previewed (one card each).
     pub preview_group: Vec<Hwnd>,
+    /// The order the user dragged preview cards into (windows don't outlive
+    /// a session, so this isn't saved).
+    window_order: Vec<Hwnd>,
     /// zenbar starts when the user signs in (registry Run key).
     pub autostart: bool,
-    hover_card: bool,
-    hover_gen: u64,
 
     cmds: flume::Sender<Cmd>,
 }
@@ -184,11 +187,10 @@ impl Shell {
             closed_by_blur: None,
             launcher_epoch: 0,
             dash_tab_request: None,
-            hover_icon: None,
+            preview_hover: Default::default(),
             preview_group: Vec::new(),
+            window_order: Vec::new(),
             autostart: sys::autostart::is_enabled(),
-            hover_card: false,
-            hover_gen: 0,
             cmds,
         }
     }

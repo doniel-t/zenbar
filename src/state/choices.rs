@@ -4,6 +4,7 @@
 
 use super::{Shell, TaskbarElement};
 use crate::prefs::Screen;
+use crate::sys::shell::Hwnd;
 use crate::sys::{self, Cmd};
 use gpui::Context;
 
@@ -19,6 +20,22 @@ impl Shell {
         let Some(order) = reordered(&self.prefs.dock_order, group, dragged, target) else { return };
         self.prefs.dock_order = order;
         self.prefs.save();
+        cx.notify();
+    }
+
+    /// Position of a window in the order its preview cards were dragged into.
+    pub fn window_rank(&self, hwnd: Hwnd) -> usize {
+        self.window_order.iter().position(|h| *h == hwnd).unwrap_or(usize::MAX)
+    }
+
+    /// Drag & drop of preview cards: move `dragged` to the slot of `target`
+    /// among the previewed windows. Kept for as long as the windows live.
+    pub fn reorder_preview(&mut self, dragged: Hwnd, target: Hwnd, cx: &mut Context<Self>) {
+        let Some(order) = reordered(&self.window_order, &self.preview_group, &dragged, &target) else { return };
+        self.window_order = order;
+        let mut group = std::mem::take(&mut self.preview_group);
+        group.sort_by_key(|h| self.window_rank(*h));
+        self.preview_group = group;
         cx.notify();
     }
 
@@ -48,9 +65,8 @@ impl Shell {
         });
         if now_hidden {
             // a popout growing out of the element would point at nothing
-            if element == TaskbarElement::Dock && self.hover_icon.is_some_and(|(_, screen, _)| screen == monitor) {
-                self.hover_icon = None;
-                self.hover_gen += 1;
+            if element == TaskbarElement::Dock {
+                self.leave_icon(monitor, cx);
             }
             if self.popout_monitor == monitor && self.popout.is_some_and(|p| element.owns(p)) {
                 self.close_popout(cx);
@@ -117,16 +133,20 @@ impl Shell {
 /// (the keys currently shown, in display order). The group's keys move as a
 /// block to where the group first appeared; every other key keeps its place.
 /// `None` when nothing changes.
-fn reordered(order: &[String], group: &[String], dragged: &str, target: &str) -> Option<Vec<String>> {
+fn reordered<T, Q>(order: &[T], group: &[T], dragged: &Q, target: &Q) -> Option<Vec<T>>
+where
+    T: Clone + PartialEq + PartialEq<Q>,
+    Q: PartialEq + ?Sized,
+{
     if dragged == target {
         return None;
     }
-    let mut keys: Vec<String> = group.to_vec();
+    let mut keys: Vec<T> = group.to_vec();
     let from = keys.iter().position(|k| k == dragged)?;
     let to = keys.iter().position(|k| k == target)?;
     let k = keys.remove(from);
     keys.insert(to, k);
-    let mut merged: Vec<String> = order.iter().filter(|k| !keys.contains(k)).cloned().collect();
+    let mut merged: Vec<T> = order.iter().filter(|k| !keys.contains(k)).cloned().collect();
     let insert_at = order.iter().position(|k| keys.contains(k)).map_or(merged.len(), |p| p.min(merged.len()));
     for (i, k) in keys.into_iter().enumerate() {
         merged.insert(insert_at + i, k);
@@ -161,6 +181,12 @@ mod tests {
     fn unknown_keys_join_the_order() {
         let got = reordered(&[], &keys(&["o:a", "o:b"]), "o:b", "o:a").unwrap();
         assert_eq!(got, keys(&["o:b", "o:a"]));
+    }
+
+    #[test]
+    fn windows_reorder_too() {
+        let got = reordered(&[], &[10isize, 20, 30], &30, &10).unwrap();
+        assert_eq!(got, [30, 10, 20]);
     }
 
     #[test]

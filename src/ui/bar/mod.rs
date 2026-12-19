@@ -94,6 +94,8 @@ pub struct Bar {
     dock: Vec<dock::DockItem>,
     /// Mouse x over the dock row (window coordinates), while hovered.
     dock_mouse: Option<f32>,
+    /// Id of the running app's icon under the mouse (see `dock::hover`).
+    dock_hover: Option<String>,
     dock_cursor: Spring,
     /// The cursor spring is following the mouse (snapped on entering the row).
     dock_cursor_live: bool,
@@ -197,6 +199,7 @@ impl Bar {
             started: Instant::now(),
             dock: Vec::new(),
             dock_mouse: None,
+            dock_hover: None,
             dock_cursor: Spring::new(0.0, dock::CURSOR_CFG),
             dock_cursor_live: false,
             anchors: Rc::new(RefCell::new(HashMap::new())),
@@ -292,6 +295,7 @@ static COUNT_FRAMES: std::sync::LazyLock<bool> =
 impl Render for Bar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dt = self.clock.tick();
+        self.check_pointer_left(window, cx);
         let shell_e = self.shell.clone();
         let shell = shell_e.read(cx);
         let cfg = shell.cfg.clone();

@@ -179,8 +179,11 @@ impl Overlay {
                 if self.shown != Some(p) {
                     let fresh = !self.visible || self.open.value < 0.15;
                     if !fresh {
-                        // morphing from another popout: crossfade the content
-                        self.content.snap(0.0);
+                        // morphing from another popout: crossfade the content.
+                        // Between two apps' previews it only dips, so the
+                        // cards don't blink while the panel glides over.
+                        let between_previews = p.is_preview() && self.shown.is_some_and(|o| o.is_preview());
+                        self.content.snap(if between_previews { self.content.value.min(0.55) } else { 0.0 });
                         self.content.set(1.0);
                     } else {
                         self.content.snap(1.0);
@@ -358,6 +361,24 @@ impl Overlay {
         }
     }
 
+    /// Run every frame: once the mouse has left the overlay window, the
+    /// preview is no longer hovered (no element hears about it).
+    fn check_pointer_left(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if window.is_window_hovered() || !self.shown.is_some_and(|p| p.is_preview()) {
+            return;
+        }
+        for (h, _) in &self.thumbs {
+            for key in [format!("pv-card-{h}"), format!("pv-close-{h}")] {
+                self.hover.set(key.into(), 0.0);
+            }
+        }
+        if self.shell.read(cx).preview_card_hovered() {
+            let shell = self.shell.clone();
+            // not while rendering: the shell notifies every window
+            cx.defer(move |cx| shell.update(cx, |s, cx| s.card_hover(false, cx)));
+        }
+    }
+
     fn sync_thumbs(&mut self, cx: &mut Context<Self>) {
         let s = self.shell.read(cx);
         let group: Vec<isize> = match self.shown {
@@ -387,6 +408,7 @@ impl Overlay {
 impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let dt = self.clock.tick();
+        self.check_pointer_left(window, cx);
         let vw = f32::from(window.viewport_size().width);
         // The surface and thumbnails stay anchored to the top of the bar,
         // even when the overlay window stretches behind it.
@@ -653,8 +675,16 @@ impl Render for Overlay {
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                    // GPUI's hover goes stale once the mouse leaves the window,
+                    // so moving over the surface claims it too (see `check_pointer_left`)
+                    .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _w, cx| {
+                        if is_preview && !this.shell.read(cx).preview_card_hovered() {
+                            this.shell.update(cx, |s, cx| s.card_hover(true, cx));
+                        }
+                    }))
                     .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
-                        if is_preview {
+                        // dragging a card reports "not hovered": the preview stays
+                        if is_preview && (*hovered || !cx.has_active_drag()) {
                             this.shell.update(cx, |s, cx| s.card_hover(*hovered, cx));
                         }
                     }))

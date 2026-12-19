@@ -13,6 +13,8 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::sync::Arc;
 
+mod hover;
+
 const SLOT: f32 = 38.0;
 const ICON: f32 = 24.0;
 /// How far (px) the magnification reaches from the cursor: wide enough that
@@ -62,6 +64,8 @@ pub(super) struct DockItem {
     press: Spring,
     /// Set when a pinned app is launched: it bounces until a window appears.
     launching: Option<std::time::Instant>,
+    /// 0..1 while this app's preview is open: the icon stays highlighted.
+    linked: Spring,
 }
 
 /// An app's badge, gathered from its windows.
@@ -127,7 +131,9 @@ impl Bar {
         let mut desired: Vec<Wanted> = Vec::new();
         let mut claimed: Vec<Hwnd> = Vec::new();
         for p in &pinned {
-            let wins: Vec<WinInfo> = windows.iter().filter(|w| p.matches(&w.exe)).cloned().collect();
+            let mut wins: Vec<WinInfo> = windows.iter().filter(|w| p.matches(&w.exe)).cloned().collect();
+            // in the order the user dragged the preview cards into
+            wins.sort_by_key(|w| shell.window_rank(w.hwnd));
             claimed.extend(wins.iter().map(|w| w.hwnd));
             let icon = p.icon.clone().or_else(|| wins.first().and_then(|w| w.icon.clone()));
             let icon_color = p.icon_color.clone().or_else(|| wins.first().and_then(|w| w.icon_color.clone()));
@@ -164,6 +170,10 @@ impl Bar {
             });
         }
 
+        let previewed: Vec<Hwnd> = match shell.popout {
+            Some(p) if p.is_preview() && shell.popout_monitor == self.monitor => shell.preview_group.clone(),
+            _ => Vec::new(),
+        };
         let mut old = std::mem::take(&mut self.dock);
         let mut next: Vec<DockItem> = Vec::with_capacity(desired.len());
         for want in desired {
@@ -191,10 +201,12 @@ impl Bar {
                         badge: None,
                         press: Spring::new(0.0, SpringCfg::BOUNCY),
                         launching: None,
+                        linked: Spring::new(0.0, SpringCfg::SMOOTH),
                     }
                 }
             };
             let is_active = wins.iter().any(|w| w.hwnd == active && !w.minimized);
+            item.linked.set(if wins.iter().any(|w| previewed.contains(&w.hwnd)) { 1.0 } else { 0.0 });
             item.overlay = badge.overlay;
             item.badge = badge.count;
             let wants = item.badge.is_some() || wins.iter().any(|w| flashing.contains(&w.hwnd));
@@ -219,6 +231,7 @@ impl Bar {
                 it.appear.set(0.0);
                 it.active.set(0.0);
                 it.attention.set(0.0);
+                it.linked.set(0.0);
             }
             let at = i.min(next.len());
             next.insert(at, it);
@@ -266,6 +279,7 @@ impl Bar {
             moving |= it.attention.step(dt);
             moving |= it.mag.step(dt);
             moving |= it.press.step(dt);
+            moving |= it.linked.step(dt);
             moving |= it.launching.is_some();
         }
         moving |= self.dock_cursor.step(dt);
@@ -276,7 +290,13 @@ impl Bar {
     pub(super) fn dock_busy(&self) -> Vec<String> {
         let mut v = Vec::new();
         for it in &self.dock {
-            for (n, sp) in [("appear", &it.appear), ("active", &it.active), ("att", &it.attention), ("mag", &it.mag)] {
+            for (n, sp) in [
+                ("appear", &it.appear),
+                ("active", &it.active),
+                ("att", &it.attention),
+                ("mag", &it.mag),
+                ("link", &it.linked),
+            ] {
                 if !sp.is_settled() {
                     v.push(format!("{}.{n}:{:.4}->{:.4}", it.id, sp.value, sp.target));
                 }
@@ -338,10 +358,17 @@ impl Bar {
             .items_center()
             .h(px(CHIP_H))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _w, cx| {
-                this.dock_mouse = Some(f32::from(ev.position.x));
+                let x = f32::from(ev.position.x);
+                this.dock_mouse = Some(x);
+                // no previews while an icon is dragged
+                let over = if cx.has_active_drag() { None } else { this.dock_item_at(x) };
+                this.set_dock_hover(over, cx);
                 cx.notify();
             }))
             .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
+                if !*hovered {
+                    this.set_dock_hover(None, cx);
+                }
                 if !*hovered && this.dock_mouse.is_some() {
                     this.dock_mouse = None;
                     for it in &mut this.dock {
@@ -371,7 +398,9 @@ impl Bar {
         let hv = {
             let t = ((mag - 0.55) / 0.45).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
-        };
+        }
+        // … and to the app whose preview is open, so the two read as one
+        .max(it.linked.value.clamp(0.0, 1.0));
         let press = it.press.value;
         let raw = ICON * (0.6 + 0.4 * a.min(1.0)) * (1.0 + MAG_SCALE * mag) * (1.0 - 0.14 * press);
         // GPUI floors an image's origin and ceils its size to device pixels
@@ -391,7 +420,6 @@ impl Bar {
             .unwrap_or(0.0);
         let lift = MAG_LIFT * mag + bounce;
         let running = it.windows.len();
-        let monitor = self.monitor;
         let first = it.windows.first().map(|w| w.hwnd);
         let id = it.id.clone();
         let order_key = it.order_key.clone();
@@ -521,18 +549,6 @@ impl Bar {
                 )
             })
             .cursor_pointer()
-            // live window preview while hovering a running app
-            .on_hover({
-                let hwnds_hover = hwnds.clone();
-                cx.listener(move |this, hovered: &bool, _w, cx| {
-                    if let Some(h) = first {
-                        let x = this.anchor_x(&id, 0.0);
-                        let group = hwnds_hover.clone();
-                        let _ = h;
-                        this.shell.update(cx, |s, cx| s.icon_hover(group, monitor, x, *hovered, cx));
-                    }
-                })
-            })
             .on_click({
                 let lnk = lnk.clone();
                 let hwnds = hwnds.clone();
@@ -627,7 +643,13 @@ impl Bar {
                     });
                 })
             })
-            .on_drag(drag, |d, _offset, _w, cx| cx.new(|_| d.clone()))
+            .on_drag(drag, {
+                let shell = self.shell.clone();
+                move |d, _offset, _w, cx| {
+                    shell.update(cx, |s, cx| s.dismiss_preview(cx));
+                    cx.new(|_| d.clone())
+                }
+            })
             .on_drag_move::<DragApp>({
                 let my_key = order_key.clone();
                 cx.listener(move |this, ev: &DragMoveEvent<DragApp>, _w, cx| {
