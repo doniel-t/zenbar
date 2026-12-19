@@ -82,8 +82,8 @@ pub struct Shell {
     pub clip_gen: u64,
     pub jisho: (String, Vec<sys::extras::Word>),
     pub translation: (String, Option<Result<sys::extras::Translation, String>>),
-    /// HMONITOR with a fullscreen app in front.
-    pub fullscreen: Option<isize>,
+    /// HMONITORs with a fullscreen app in front.
+    pub fullscreen: Vec<isize>,
     pub flashing: Vec<Hwnd>,
     pub monitors: Vec<MonitorSlot>,
     pub network: sys::network::Net,
@@ -166,7 +166,7 @@ impl Shell {
             clip_gen: 0,
             jisho: (String::new(), Vec::new()),
             translation: (String::new(), None),
-            fullscreen: None,
+            fullscreen: Vec::new(),
             flashing: Vec::new(),
             monitors: Vec::new(),
             network: Default::default(),

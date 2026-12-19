@@ -64,7 +64,19 @@ unsafe extern "system" fn enum_proc(h: HWND, lparam: LPARAM) -> CoreBool {
     CoreBool(1)
 }
 
-fn is_cloaked(h: HWND) -> bool {
+/// Every top-level window, frontmost first (EnumWindows walks the z-order).
+pub(super) fn all_windows() -> Vec<HWND> {
+    let mut all: Vec<HWND> = Vec::new();
+    // SAFETY: `enum_proc` only pushes into the Vec passed as `lparam`, which
+    // outlives the call.
+    unsafe {
+        let _ = EnumWindows(Some(enum_proc), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
+
+/// Hidden by DWM (another virtual desktop, a suspended app…) though "visible".
+pub(super) fn is_cloaked(h: HWND) -> bool {
     let mut cloaked: u32 = 0;
     unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4).is_ok() && cloaked != 0 }
 }

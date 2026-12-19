@@ -87,7 +87,8 @@ struct Worker {
     requested_overlays: bool,
     active: Hwnd,
     flashing: Vec<Hwnd>,
-    fullscreen: Option<isize>,
+    /// Monitors with a fullscreen app in front.
+    fullscreen: Vec<isize>,
     /// Snapshots for minimized-window previews: the window that just lost
     /// focus right away, the focused one shortly after and then periodically.
     snapshot: Every,
@@ -138,7 +139,7 @@ impl Worker {
             requested_overlays: false,
             active: 0,
             flashing: Vec::new(),
-            fullscreen: None,
+            fullscreen: Vec::new(),
             snapshot: Every::starting_in(secs(4), secs(4)),
             snapshot_focused_at: None,
             desktops: Every::new(ms(200)),
@@ -225,9 +226,9 @@ impl Worker {
     }
 
     fn update_fullscreen(&mut self) {
-        let fs = super::fullscreen::fullscreen_monitor(&self.own);
+        let fs = super::fullscreen::fullscreen_monitors(&self.own);
         if fs != self.fullscreen {
-            self.fullscreen = fs;
+            self.fullscreen = fs.clone();
             self.send(Update::Fullscreen(fs));
         }
     }
@@ -330,8 +331,8 @@ impl Worker {
         }
         self.snapshot_focused_at = None;
         self.snapshot.again_in(Duration::from_secs(4));
-        // not while a fullscreen app (game / video) is in front
-        if self.active != 0 && self.fullscreen.is_none() {
+        // not while the focused window is a fullscreen app (game / video)
+        if self.active != 0 && !self.fullscreen.contains(&shell::monitor_of(self.active).handle) {
             let _ = self.services.snapshots.send(snapshot::Request::capture(self.active));
         }
     }

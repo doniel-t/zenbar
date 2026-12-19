@@ -72,8 +72,8 @@ pub enum Update {
     Translation(String, Result<extras::Translation, String>),
     /// Launcher hotkey, with the monitor under the cursor.
     Hotkey(isize),
-    /// Monitor that currently has a fullscreen app in front, if any.
-    Fullscreen(Option<isize>),
+    /// Monitors that currently have a fullscreen app in front.
+    Fullscreen(Vec<isize>),
     /// Windows currently asking for attention.
     Flashing(Vec<Hwnd>),
     DisplayChanged,

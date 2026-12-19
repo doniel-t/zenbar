@@ -292,20 +292,20 @@ fn open_monitor_windows(
 
 /// Hides a monitor's bar while a fullscreen app is in front on it.
 fn hide_bars_behind_fullscreen_apps(cx: &mut App, shell: &Entity<Shell>) {
-    let mut last: Option<isize> = None;
+    let mut last: Vec<isize> = Vec::new();
     cx.observe(shell, move |shell, cx| {
         let s = shell.read(cx);
         if s.fullscreen == last {
             return;
         }
         for m in &s.monitors {
-            let was = last == Some(m.info.handle);
-            let now = s.fullscreen == Some(m.info.handle);
+            let was = last.contains(&m.info.handle);
+            let now = s.fullscreen.contains(&m.info.handle);
             if was != now {
                 s.send(if now { Cmd::HideWindow(m.bar_hwnd) } else { Cmd::ShowWindow(m.bar_hwnd, false) });
             }
         }
-        last = s.fullscreen;
+        last = s.fullscreen.clone();
     })
     .detach();
 }

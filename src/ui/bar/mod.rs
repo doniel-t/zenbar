@@ -156,7 +156,7 @@ impl Bar {
                     let waves = crate::theme::retro() && {
                         let s = bar.shell.read(cx);
                         let handle = s.monitors.get(bar.monitor).map(|m| m.info.handle);
-                        let hidden = handle.is_some() && s.fullscreen == handle && s.cfg.hide_on_fullscreen;
+                        let hidden = handle.is_some_and(|h| s.fullscreen.contains(&h)) && s.cfg.hide_on_fullscreen;
                         let looked_at = handle == Some(crate::sys::shell::cursor_monitor());
                         !hidden && (if looked_at { tick.is_multiple_of(2) } else { tick.is_multiple_of(15) })
                     };
