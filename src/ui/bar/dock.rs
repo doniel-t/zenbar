@@ -23,18 +23,20 @@ const ICON: f32 = 24.0;
 /// the row: the next icon on each side rises clearly, the one after a little,
 /// and the wave glides smoothly as the mouse moves along.
 ///
-/// How far (px) the wave reaches from the cursor (a Gaussian: the direct
-/// neighbours, one slot away, get ~70% of it, the next ones ~25%).
-const MAG_REACH: f32 = 64.0;
+/// How far (px) the wave reaches from the cursor (a broad Gaussian: the
+/// direct neighbours, one slot away, get ~80% of it, the next ones ~40%, so
+/// the row swells together instead of one icon ballooning).
+const MAG_REACH: f32 = 80.0;
 /// Extra icon scale from the wave, right under the cursor.
-const MAG_SCALE: f32 = 0.30;
+const MAG_SCALE: f32 = 0.28;
 /// How much the wave lifts icons (px; capped so icons stay inside the bar).
 const MAG_LIFT: f32 = 3.0;
 /// The wave: fast and critically damped, so it never wobbles.
 const MAG_CFG: SpringCfg = SpringCfg { stiffness: 520.0, damping: 45.0 };
-/// Extra scale and lift (px) of the popped icon, on top of the wave.
-const POP_SCALE: f32 = 0.16;
-const POP_LIFT: f32 = 2.0;
+/// Extra scale and lift (px) of the popped icon, on top of the wave: just
+/// enough to mark it (with its highlight and bounce), not to dwarf the rest.
+const POP_SCALE: f32 = 0.04;
+const POP_LIFT: f32 = 1.0;
 /// The pop: quick, with a slight overshoot (~8%) so it lands with a bounce.
 const POP_CFG: SpringCfg = SpringCfg { stiffness: 640.0, damping: 32.0 };
 /// The cursor the wave follows is smoothed (very fast, critically damped)
