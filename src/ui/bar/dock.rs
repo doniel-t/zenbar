@@ -19,23 +19,26 @@ const SLOT: f32 = 38.0;
 const ICON: f32 = 24.0;
 /// The hover has two parts. The icon under the mouse *pops*: it grows and
 /// lifts on its own fast, slightly springy curve, so it answers at once and
-/// lands with a little bounce. Around it a gentle *swell* follows the
-/// cursor across the row, so the neighbours lean in without wobbling.
+/// lands with a little bounce. Around it a *wave* follows the cursor across
+/// the row: the next icon on each side rises clearly, the one after a little,
+/// and the wave glides smoothly as the mouse moves along.
 ///
-/// How far (px) the swell reaches from the cursor (about one icon either side).
-const MAG_REACH: f32 = 40.0;
-/// Extra icon scale from the swell, right under the cursor.
-const MAG_SCALE: f32 = 0.08;
-/// How much the swell lifts icons (px).
-const MAG_LIFT: f32 = 1.0;
-/// The swell: fast and critically damped.
+/// How far (px) the wave reaches from the cursor (a Gaussian: the direct
+/// neighbours, one slot away, get ~60% of it, the next ones ~15%).
+const MAG_REACH: f32 = 54.0;
+/// Extra icon scale from the wave, right under the cursor.
+const MAG_SCALE: f32 = 0.14;
+/// How much the wave lifts icons (px).
+const MAG_LIFT: f32 = 2.6;
+/// The wave: fast and critically damped, so it never wobbles.
 const MAG_CFG: SpringCfg = SpringCfg { stiffness: 520.0, damping: 45.0 };
-/// Extra scale and lift (px) of the popped icon.
-const POP_SCALE: f32 = 0.18;
-const POP_LIFT: f32 = 3.0;
+/// Extra scale and lift (px) of the popped icon, on top of the wave (the
+/// sum stays inside the bar).
+const POP_SCALE: f32 = 0.13;
+const POP_LIFT: f32 = 1.9;
 /// The pop: quick, with a slight overshoot (~8%) so it lands with a bounce.
 const POP_CFG: SpringCfg = SpringCfg { stiffness: 640.0, damping: 32.0 };
-/// The cursor the swell follows is smoothed (very fast, critically damped)
+/// The cursor the wave follows is smoothed (very fast, critically damped)
 /// so jittery mouse events never make the icons twitch.
 pub(super) const CURSOR_CFG: SpringCfg = SpringCfg { stiffness: 1400.0, damping: 75.0 };
 /// The line between pinned apps and other open windows.
