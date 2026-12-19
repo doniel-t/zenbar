@@ -12,10 +12,15 @@ use gpui::*;
 impl Bar {
     /// The id of the running app's icon under `x` (window coordinates).
     pub(in crate::ui::bar) fn dock_item_at(&self, x: f32) -> Option<String> {
+        self.dock_slot_at(x, true)
+    }
+
+    /// The id of the icon under `x`; `running`: only apps with a window.
+    pub(in crate::ui::bar) fn dock_slot_at(&self, x: f32, running: bool) -> Option<String> {
         let anchors = self.anchors.borrow();
         self.dock
             .iter()
-            .filter(|i| !i.dying && !i.windows.is_empty())
+            .filter(|i| !i.dying && (!running || !i.windows.is_empty()))
             .find(|i| {
                 anchors.get(&SharedString::from(i.id.clone())).is_some_and(|b| {
                     let left = f32::from(b.origin.x);

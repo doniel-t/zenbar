@@ -17,18 +17,27 @@ mod hover;
 
 const SLOT: f32 = 38.0;
 const ICON: f32 = 24.0;
-/// How far (px) the magnification reaches from the cursor: wide enough that
-/// the swell spreads over the neighbours as a wave instead of a single bump.
-const MAG_REACH: f32 = 58.0;
-/// Extra icon scale right under the cursor.
-const MAG_SCALE: f32 = 0.26;
-/// How much the hovered icon lifts (px).
-const MAG_LIFT: f32 = 3.5;
-/// Icon growth: critically damped, so icons glide to size without wobbling.
-const MAG_CFG: SpringCfg = SpringCfg { stiffness: 260.0, damping: 32.0 };
-/// The cursor itself is smoothed (fast, critically damped) so jittery mouse
-/// events never make the icons twitch.
-pub(super) const CURSOR_CFG: SpringCfg = SpringCfg { stiffness: 700.0, damping: 53.0 };
+/// The hover has two parts. The icon under the mouse *pops*: it grows and
+/// lifts on its own fast, slightly springy curve, so it answers at once and
+/// lands with a little bounce. Around it a gentle *swell* follows the
+/// cursor across the row, so the neighbours lean in without wobbling.
+///
+/// How far (px) the swell reaches from the cursor (about one icon either side).
+const MAG_REACH: f32 = 40.0;
+/// Extra icon scale from the swell, right under the cursor.
+const MAG_SCALE: f32 = 0.08;
+/// How much the swell lifts icons (px).
+const MAG_LIFT: f32 = 1.0;
+/// The swell: fast and critically damped.
+const MAG_CFG: SpringCfg = SpringCfg { stiffness: 520.0, damping: 45.0 };
+/// Extra scale and lift (px) of the popped icon.
+const POP_SCALE: f32 = 0.18;
+const POP_LIFT: f32 = 3.0;
+/// The pop: quick, with a slight overshoot (~8%) so it lands with a bounce.
+const POP_CFG: SpringCfg = SpringCfg { stiffness: 640.0, damping: 32.0 };
+/// The cursor the swell follows is smoothed (very fast, critically damped)
+/// so jittery mouse events never make the icons twitch.
+pub(super) const CURSOR_CFG: SpringCfg = SpringCfg { stiffness: 1400.0, damping: 75.0 };
 /// The line between pinned apps and other open windows.
 const SEP_W: f32 = 1.0;
 const SEP_MARGIN: f32 = 5.0;
@@ -66,6 +75,8 @@ pub(super) struct DockItem {
     launching: Option<std::time::Instant>,
     /// 0..1 while this app's preview is open: the icon stays highlighted.
     linked: Spring,
+    /// 0..1 (overshooting a little) while the mouse is on this icon.
+    pop: Spring,
 }
 
 /// An app's badge, gathered from its windows.
@@ -202,6 +213,7 @@ impl Bar {
                         press: Spring::new(0.0, SpringCfg::BOUNCY),
                         launching: None,
                         linked: Spring::new(0.0, SpringCfg::SMOOTH),
+                        pop: Spring::new(0.0, POP_CFG),
                     }
                 }
             };
@@ -251,8 +263,11 @@ impl Bar {
             None => self.dock_cursor_live = false,
         }
         let cursor = self.dock_cursor.value;
+        // the pop follows the real mouse, not the smoothed one: it's instant
+        let under = self.dock_mouse.and_then(|mx| self.dock_slot_at(mx, false));
         let anchors = self.anchors.borrow();
         for it in &mut self.dock {
+            it.pop.set(if !it.dying && under.as_deref() == Some(it.id.as_str()) { 1.0 } else { 0.0 });
             if it.launching.is_some_and(|t| !it.windows.is_empty() || t.elapsed().as_secs_f32() > 4.0) {
                 it.launching = None;
             }
@@ -280,6 +295,7 @@ impl Bar {
             moving |= it.mag.step(dt);
             moving |= it.press.step(dt);
             moving |= it.linked.step(dt);
+            moving |= it.pop.step(dt);
             moving |= it.launching.is_some();
         }
         moving |= self.dock_cursor.step(dt);
@@ -296,6 +312,7 @@ impl Bar {
                 ("att", &it.attention),
                 ("mag", &it.mag),
                 ("link", &it.linked),
+                ("pop", &it.pop),
             ] {
                 if !sp.is_settled() {
                     v.push(format!("{}.{n}:{:.4}->{:.4}", it.id, sp.value, sp.target));
@@ -394,16 +411,15 @@ impl Bar {
         let act = it.active.value.clamp(0.0, 1.0);
         let att = it.attention.value.clamp(0.0, 1.3);
         let mag = it.mag.value.max(0.0);
+        // the pop may overshoot on the way in, never undershoot on the way out
+        let pop = it.pop.value.max(0.0);
         // the hover highlight belongs to the icon under the cursor only, not
-        // to the neighbours that swell along with it
-        let hv = {
-            let t = ((mag - 0.55) / 0.45).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        }
-        // … and to the app whose preview is open, so the two read as one
-        .max(it.linked.value.clamp(0.0, 1.0));
+        // to the neighbours that swell along with it, and to the app whose
+        // preview is open, so the two read as one
+        let hv = pop.min(1.0).max(it.linked.value.clamp(0.0, 1.0));
         let press = it.press.value;
-        let raw = ICON * (0.6 + 0.4 * a.min(1.0)) * (1.0 + MAG_SCALE * mag) * (1.0 - 0.14 * press);
+        let grow = 1.0 + MAG_SCALE * mag + POP_SCALE * pop;
+        let raw = ICON * (0.6 + 0.4 * a.min(1.0)) * grow * (1.0 - 0.14 * press);
         // GPUI floors an image's origin and ceils its size to device pixels
         // independently, so a growing icon would wobble in 1px jumps. Grow it
         // in whole pixel pairs around a fixed centre instead (the tiny
@@ -419,7 +435,7 @@ impl Bar {
                 (s * 9.0).sin().abs() * 7.0 * (-s * 0.9).exp()
             })
             .unwrap_or(0.0);
-        let lift = MAG_LIFT * mag + bounce;
+        let lift = MAG_LIFT * mag + POP_LIFT * pop + bounce;
         let running = it.windows.len();
         let first = it.windows.first().map(|w| w.hwnd);
         let id = it.id.clone();
@@ -483,7 +499,7 @@ impl Bar {
                     .child(glyph);
                 // A magnified icon is painted in a later layer so the neighbouring
                 // icons' bubbles never cut it off.
-                if mag > 0.01 {
+                if mag > 0.01 || pop > 0.01 {
                     deferred(icon_box).with_priority(1).into_any_element()
                 } else {
                     icon_box.into_any_element()
